@@ -1,0 +1,733 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import {
+  Fingerprint,
+  KeyRound,
+  Loader2,
+  Pencil,
+  PlugZap,
+  Plus,
+  RefreshCw,
+  Search,
+  Server,
+  ShieldCheck,
+  SquareTerminal,
+  StickyNote,
+  Trash2,
+} from 'lucide-vue-next'
+import PageHeader from '../components/PageHeader.vue'
+import EmptyState from '../components/EmptyState.vue'
+import ErrorNote from '../components/ErrorNote.vue'
+import LoadingBlock from '../components/LoadingBlock.vue'
+import HostDialog from '../components/HostDialog.vue'
+import ProfileDialog from '../components/ProfileDialog.vue'
+import CopyButton from '../components/CopyButton.vue'
+import { api } from '../api/endpoints'
+import type { Credential, Host, HostInput, Profile, ProfileInput } from '../api/types'
+import { ApiError } from '../api/client'
+import { confirmAction } from '../lib/dialogs'
+import { errorMessage, toast } from '../lib/toast'
+import { testProfileInteractive, testResultMessage } from '../lib/trust'
+import { formatDateTime, relativeTime, shortId } from '../lib/format'
+
+const route = useRoute()
+const router = useRouter()
+
+const hosts = ref<Host[]>([])
+const profiles = ref<Profile[]>([])
+const credentials = ref<Credential[]>([])
+const loading = ref(true)
+const refreshing = ref(false)
+const loadError = ref('')
+const profilesError = ref('')
+const search = ref('')
+
+const hostDialogOpen = ref(false)
+const editingHost = ref<Host | null>(null)
+const hostSaving = ref(false)
+const hostError = ref('')
+
+const profileDialogOpen = ref(false)
+const profileHost = ref<Host | null>(null)
+const editingProfile = ref<Profile | null>(null)
+const profileSaving = ref(false)
+const profileError = ref('')
+
+const testing = ref<string[]>([])
+const opening = ref<string[]>([])
+const deletingHost = ref<string | null>(null)
+
+const credentialMap = computed(() => new Map(credentials.value.map((c) => [c.id, c])))
+
+const filteredHosts = computed(() => {
+  const q = search.value.trim().toLowerCase()
+  if (!q) return hosts.value
+  return hosts.value.filter(
+    (host) =>
+      host.name.toLowerCase().includes(q) ||
+      host.address.toLowerCase().includes(q) ||
+      (host.notes ?? '').toLowerCase().includes(q),
+  )
+})
+
+function profilesFor(hostId: string): Profile[] {
+  return profiles.value.filter((profile) => profile.host_id === hostId)
+}
+
+function credentialName(id: string): string {
+  const credential = credentialMap.value.get(id)
+  return credential ? credential.name : shortId(id)
+}
+
+function credentialType(id: string): string {
+  const credential = credentialMap.value.get(id)
+  return credential?.type === 'password' ? '密码' : '私钥'
+}
+
+function isTesting(id: string): boolean {
+  return testing.value.includes(id)
+}
+
+function isOpening(id: string): boolean {
+  return opening.value.includes(id)
+}
+
+async function loadAll(silent = false) {
+  if (refreshing.value) return
+  refreshing.value = true
+  if (!silent) loading.value = true
+  loadError.value = ''
+  profilesError.value = ''
+  const results = await Promise.allSettled([api.listHosts(), api.listProfiles(), api.listCredentials()])
+  const [h, p, c] = results
+  if (h.status === 'fulfilled') hosts.value = h.value
+  else loadError.value = errorMessage(h.reason)
+  if (p.status === 'fulfilled') profiles.value = p.value
+  else profilesError.value = errorMessage(p.reason)
+  if (c.status === 'fulfilled') credentials.value = c.value
+  else toast.warning('凭据列表加载失败', errorMessage(c.reason))
+  loading.value = false
+  refreshing.value = false
+}
+
+function openCreateHost() {
+  editingHost.value = null
+  hostError.value = ''
+  hostDialogOpen.value = true
+}
+
+function openEditHost(host: Host) {
+  editingHost.value = host
+  hostError.value = ''
+  hostDialogOpen.value = true
+}
+
+async function saveHost(input: HostInput) {
+  if (hostSaving.value) return
+  hostSaving.value = true
+  hostError.value = ''
+  try {
+    if (editingHost.value) {
+      await api.updateHost(editingHost.value.id, input)
+      toast.success('主机已更新', input.name)
+    } else {
+      await api.createHost(input)
+      toast.success('主机已创建', '请继续添加连接身份并测试指纹。')
+    }
+    hostDialogOpen.value = false
+    await loadAll(true)
+  } catch (err) {
+    hostError.value = errorMessage(err)
+  } finally {
+    hostSaving.value = false
+  }
+}
+
+async function removeHost(host: Host) {
+  const accepted = await confirmAction({
+    title: '删除主机',
+    message: `确定删除主机「${host.name}」吗？`,
+    detail: `地址 ${host.address}:${host.port}。该主机下的连接身份可能随之失效，相关终端将无法继续使用。此操作不可撤销。`,
+    confirmText: '删除主机',
+    danger: true,
+  })
+  if (!accepted) return
+  deletingHost.value = host.id
+  try {
+    await api.deleteHost(host.id)
+    toast.success('主机已删除', host.name)
+    await loadAll(true)
+  } catch (err) {
+    toast.error('删除主机失败', errorMessage(err))
+  } finally {
+    deletingHost.value = null
+  }
+}
+
+function openCreateProfile(host: Host) {
+  profileHost.value = host
+  editingProfile.value = null
+  profileError.value = ''
+  profileDialogOpen.value = true
+}
+
+function openEditProfile(profile: Profile) {
+  const host = hosts.value.find((item) => item.id === profile.host_id) ?? null
+  profileHost.value = host
+  editingProfile.value = profile
+  profileError.value = ''
+  profileDialogOpen.value = true
+}
+
+async function saveProfile(input: ProfileInput) {
+  if (profileSaving.value) return
+  profileSaving.value = true
+  profileError.value = ''
+  try {
+    if (editingProfile.value) {
+      await api.updateProfile(editingProfile.value.id, input)
+      toast.success('连接身份已更新', input.name)
+    } else {
+      await api.createProfile(input)
+      toast.success('连接身份已添加', '建议立即测试连接以确认主机指纹。')
+    }
+    profileDialogOpen.value = false
+    await loadAll(true)
+  } catch (err) {
+    profileError.value = errorMessage(err)
+  } finally {
+    profileSaving.value = false
+  }
+}
+
+async function removeProfile(profile: Profile) {
+  const accepted = await confirmAction({
+    title: '删除连接身份',
+    message: `确定删除「${profile.name}」（${profile.username}）吗？`,
+    detail: '删除后该身份无法再创建终端，已有终端的状态以服务端为准。',
+    confirmText: '删除身份',
+    danger: true,
+  })
+  if (!accepted) return
+  try {
+    await api.deleteProfile(profile.id)
+    toast.success('连接身份已删除', profile.name)
+    await loadAll(true)
+  } catch (err) {
+    toast.error('删除连接身份失败', errorMessage(err))
+  }
+}
+
+async function testProfile(profile: Profile) {
+  if (isTesting(profile.id) || isOpening(profile.id)) return
+  testing.value = [...testing.value, profile.id]
+  try {
+    const host = hosts.value.find((item) => item.id === profile.host_id)
+    const result = await testProfileInteractive(profile, host)
+    if (result.ok) {
+      toast.success('连接测试通过', testResultMessage(result.data))
+      await loadAll(true)
+    }
+  } catch (err) {
+    toast.error('连接测试失败', errorMessage(err))
+  } finally {
+    testing.value = testing.value.filter((id) => id !== profile.id)
+  }
+}
+
+async function openTerminal(profile: Profile) {
+  if (isTesting(profile.id) || isOpening(profile.id)) return
+  opening.value = [...opening.value, profile.id]
+  try {
+    const host = hosts.value.find((item) => item.id === profile.host_id)
+    const tested = await testProfileInteractive(profile, host)
+    if (!tested.ok) {
+      if (tested.cancelled) toast.info('已取消创建终端', '未确认主机指纹，终端未创建。')
+      return
+    }
+    const terminal = await api.createTerminal({ profile_id: profile.id })
+    toast.success('终端已创建', `${profile.name} · ${host ? `${host.address}:${host.port}` : ''}`)
+    await router.push({ path: '/terminals', query: { select: terminal.id } })
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 409) {
+      toast.warning('无法创建终端', err.message)
+    } else {
+      toast.error('创建终端失败', errorMessage(err))
+    }
+  } finally {
+    opening.value = opening.value.filter((id) => id !== profile.id)
+  }
+}
+
+function clearNewQuery() {
+  if (route.query.new) {
+    const query = { ...route.query }
+    delete query.new
+    void router.replace({ query })
+  }
+}
+
+onMounted(async () => {
+  await loadAll()
+  if (route.query.new === '1') {
+    openCreateHost()
+    clearNewQuery()
+  }
+})
+</script>
+
+<template>
+  <div class="hosts-view">
+    <PageHeader
+      eyebrow="Inventory"
+      title="主机"
+      description="维护 SSH 目标与连接身份。指纹只在测试连接时由您确认，界面无法手动编辑。"
+    >
+      <template #actions>
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="refreshing" @click="loadAll(true)">
+          <RefreshCw :size="13" :class="{ spin: refreshing }" />
+          刷新
+        </button>
+        <button type="button" class="btn btn-primary btn-sm" @click="openCreateHost">
+          <Plus :size="14" /> 添加主机
+        </button>
+      </template>
+    </PageHeader>
+
+    <div class="toolbar">
+      <div class="toolbar-group search-box">
+        <Search :size="14" class="search-icon" />
+        <input
+          v-model="search"
+          class="input search-input"
+          placeholder="搜索名称、地址或备注…"
+          aria-label="搜索主机"
+        />
+      </div>
+      <div class="toolbar-group">
+        <span class="badge">{{ hosts.length }} 台主机</span>
+        <span class="badge">{{ profiles.length }} 个连接身份</span>
+      </div>
+    </div>
+
+    <ErrorNote v-if="loadError" :message="loadError" detail="无法获取主机列表。" retryable @retry="loadAll()" />
+    <div v-if="profilesError" class="profiles-error">
+      <ErrorNote :message="`连接身份列表加载失败：${profilesError}`" retryable @retry="loadAll()" />
+    </div>
+
+    <div v-if="loading" class="card">
+      <LoadingBlock label="正在加载主机与连接身份…" />
+    </div>
+
+    <template v-else-if="!loadError">
+      <EmptyState
+        v-if="hosts.length === 0"
+        title="还没有任何主机"
+        description="先添加一个 SSH 目标，再创建连接身份（用户名 + 凭据）。测试连接时会要求确认主机指纹。"
+      >
+        <template #icon><Server :size="22" /></template>
+        <template #action>
+          <button type="button" class="btn btn-primary" @click="openCreateHost">
+            <Plus :size="14" /> 添加第一台主机
+          </button>
+          <RouterLink to="/credentials" class="btn btn-ghost">先创建凭据</RouterLink>
+        </template>
+      </EmptyState>
+
+      <EmptyState
+        v-else-if="filteredHosts.length === 0"
+        title="没有匹配的主机"
+        description="尝试更换搜索关键词，或清空搜索条件。"
+      >
+        <template #icon><Search :size="22" /></template>
+        <template #action>
+          <button type="button" class="btn btn-ghost" @click="search = ''">清空搜索</button>
+        </template>
+      </EmptyState>
+
+      <div v-else class="host-list">
+        <article v-for="host in filteredHosts" :key="host.id" class="host-card card">
+          <header class="host-head">
+            <div class="host-icon"><Server :size="18" /></div>
+            <div class="host-title">
+              <h2>{{ host.name }}</h2>
+              <span class="host-addr mono">{{ host.address }}:{{ host.port }}</span>
+            </div>
+            <div class="host-tags">
+              <span class="badge accent">{{ profilesFor(host.id).length }} 个身份</span>
+              <span v-if="host.host_key" class="badge"><ShieldCheck :size="10" /> 指纹已记录</span>
+              <span v-else class="badge warn"><Fingerprint :size="10" /> 指纹未验证</span>
+            </div>
+            <div class="host-actions">
+              <button type="button" class="btn btn-ghost btn-sm" @click="openEditHost(host)">
+                <Pencil :size="12" /> 编辑
+              </button>
+              <button
+                type="button"
+                class="btn btn-ghost btn-sm danger-text"
+                :disabled="deletingHost === host.id"
+                @click="removeHost(host)"
+              >
+                <Loader2 v-if="deletingHost === host.id" :size="12" class="spin" />
+                <Trash2 v-else :size="12" /> 删除
+              </button>
+            </div>
+          </header>
+
+          <div class="host-meta">
+            <div class="fingerprint-line">
+              <Fingerprint :size="13" />
+              <span class="meta-label">主机指纹</span>
+              <code v-if="host.host_key" class="fingerprint-value" :title="host.host_key">{{ host.host_key }}</code>
+              <span v-else class="dim">尚未记录，需通过测试连接确认</span>
+              <CopyButton v-if="host.host_key" :text="host.host_key" compact />
+            </div>
+            <div v-if="host.notes" class="notes-line">
+              <StickyNote :size="13" />
+              <span>{{ host.notes }}</span>
+            </div>
+            <div class="created-line">
+              创建于 {{ formatDateTime(host.created_at) }} · {{ relativeTime(host.created_at) }}
+            </div>
+          </div>
+
+          <section class="profiles-section">
+            <div class="profiles-head">
+              <h3><KeyRound :size="14" /> 连接身份</h3>
+              <button type="button" class="btn btn-ghost btn-xs" @click="openCreateProfile(host)">
+                <Plus :size="12" /> 添加身份
+              </button>
+            </div>
+
+            <div v-if="profilesFor(host.id).length === 0" class="profiles-empty">
+              <p>该主机还没有连接身份。添加用户名与凭据后，即可测试连接并创建终端。</p>
+              <div class="profiles-empty-actions">
+                <button type="button" class="btn btn-sm btn-primary" @click="openCreateProfile(host)">
+                  <Plus :size="12" /> 添加连接身份
+                </button>
+                <RouterLink v-if="credentials.length === 0" to="/credentials?new=1" class="btn btn-sm btn-ghost">
+                  创建凭据
+                </RouterLink>
+              </div>
+            </div>
+
+            <div v-else class="table-wrap">
+              <table class="data-table profiles-table">
+                <thead>
+                  <tr>
+                    <th>身份</th>
+                    <th>用户名</th>
+                    <th>凭据</th>
+                    <th>初始化</th>
+                    <th>创建时间</th>
+                    <th class="cell-actions">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="profile in profilesFor(host.id)" :key="profile.id">
+                    <td>
+                      <span class="profile-name">{{ profile.name }}</span>
+                      <span class="profile-id mono">{{ shortId(profile.id) }}</span>
+                    </td>
+                    <td class="mono">{{ profile.username }}</td>
+                    <td>
+                      <span class="cred-cell">{{ credentialName(profile.credential_id) }}</span>
+                      <span class="cred-type">{{ credentialType(profile.credential_id) }}</span>
+                    </td>
+                    <td>
+                      <span v-if="profile.init_script" class="badge accent" title="已配置初始化脚本">已配置</span>
+                      <span v-else class="dim">—</span>
+                    </td>
+                    <td class="dim tiny nowrap">{{ formatDateTime(profile.created_at) }}</td>
+                    <td class="cell-actions">
+                      <button
+                        type="button"
+                        class="btn btn-ghost btn-xs"
+                        :disabled="isTesting(profile.id) || isOpening(profile.id)"
+                        title="测试连接并核对主机指纹"
+                        @click="testProfile(profile)"
+                      >
+                        <Loader2 v-if="isTesting(profile.id)" :size="11" class="spin" />
+                        <PlugZap v-else :size="11" />
+                        测试
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-primary btn-xs"
+                        :disabled="isOpening(profile.id) || isTesting(profile.id)"
+                        title="测试连接后创建终端"
+                        @click="openTerminal(profile)"
+                      >
+                        <Loader2 v-if="isOpening(profile.id)" :size="11" class="spin" />
+                        <SquareTerminal v-else :size="11" />
+                        终端
+                      </button>
+                      <button type="button" class="btn btn-ghost btn-xs" @click="openEditProfile(profile)">
+                        <Pencil :size="11" /> 编辑
+                      </button>
+                      <button type="button" class="btn btn-ghost btn-xs danger-text" @click="removeProfile(profile)">
+                        <Trash2 :size="11" /> 删除
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </article>
+      </div>
+    </template>
+
+    <HostDialog
+      :open="hostDialogOpen"
+      :host="editingHost"
+      :pending="hostSaving"
+      :error="hostError"
+      @close="hostDialogOpen = false"
+      @submit="saveHost"
+    />
+
+    <ProfileDialog
+      :open="profileDialogOpen"
+      :host="profileHost"
+      :profile="editingProfile"
+      :credentials="credentials"
+      :pending="profileSaving"
+      :error="profileError"
+      @close="profileDialogOpen = false"
+      @submit="saveProfile"
+    />
+  </div>
+</template>
+
+<style scoped>
+.search-box {
+  position: relative;
+  flex: 1;
+  max-width: 360px;
+  min-width: 200px;
+}
+.search-icon {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--faint);
+  pointer-events: none;
+}
+.search-input {
+  padding-left: 31px;
+  height: 32px;
+  min-height: 32px;
+  font-size: 12px;
+}
+
+.profiles-error {
+  margin-bottom: 12px;
+}
+
+.host-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.host-card {
+  overflow: hidden;
+}
+
+.host-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 15px 17px 13px;
+  flex-wrap: wrap;
+}
+
+.host-icon {
+  width: 35px;
+  height: 35px;
+  flex-shrink: 0;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  background: rgba(34, 211, 238, 0.07);
+  border: 1px solid rgba(34, 211, 238, 0.15);
+}
+
+.host-title {
+  min-width: 0;
+}
+.host-title h2 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.host-addr {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.host-tags {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-left: 4px;
+}
+
+.host-actions {
+  display: flex;
+  gap: 5px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+
+.danger-text {
+  color: #fda4af;
+}
+.danger-text:hover:not(:disabled) {
+  color: #ffe4e6;
+  background: rgba(251, 113, 133, 0.09);
+}
+
+.host-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 17px 13px 64px;
+}
+.fingerprint-line,
+.notes-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+.fingerprint-line svg,
+.notes-line svg {
+  color: var(--faint);
+  flex-shrink: 0;
+}
+.meta-label {
+  flex-shrink: 0;
+  color: var(--faint);
+  font-size: 10.5px;
+}
+.fingerprint-value {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 560px;
+}
+.notes-line span {
+  overflow-wrap: anywhere;
+}
+.created-line {
+  font-size: 10px;
+  color: var(--faint);
+  padding-left: 20px;
+}
+
+.profiles-section {
+  border-top: 1px solid var(--line);
+  background: rgba(7, 12, 17, 0.25);
+}
+.profiles-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 17px;
+}
+.profiles-head h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.profiles-head h3 svg {
+  color: var(--accent);
+}
+
+.profiles-empty {
+  padding: 4px 17px 16px 64px;
+}
+.profiles-empty p {
+  margin: 0 0 9px;
+  font-size: 11.5px;
+  color: var(--faint);
+}
+.profiles-empty-actions {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.profiles-table th {
+  background: transparent;
+  font-size: 9.5px;
+  padding-top: 7px;
+  padding-bottom: 7px;
+}
+.profiles-table td {
+  padding-top: 9px;
+  padding-bottom: 9px;
+  font-size: 11.5px;
+}
+.profile-name {
+  display: block;
+  font-weight: 600;
+  font-size: 12px;
+}
+.profile-id {
+  display: block;
+  font-size: 9.5px;
+  color: var(--faint);
+  margin-top: 1px;
+}
+.cred-cell {
+  display: block;
+}
+.cred-type {
+  display: block;
+  font-size: 10px;
+  color: var(--faint);
+  margin-top: 1px;
+}
+
+@media (max-width: 760px) {
+  .host-meta {
+    padding-left: 17px;
+  }
+  .profiles-empty {
+    padding-left: 17px;
+  }
+  .host-title {
+    flex: 1;
+  }
+  .host-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+  .host-tags {
+    order: 4;
+    width: 100%;
+    margin-left: 47px;
+  }
+}
+</style>

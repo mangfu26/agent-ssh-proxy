@@ -1,0 +1,25 @@
+# Test fixture sshd configuration. Fixture-only; do not reuse in production.
+
+Port 22
+AddressFamily inet
+
+HostKey /etc/ssh/ssh_host_ed25519_key
+HostKey /etc/ssh/ssh_host_rsa_key
+
+PermitRootLogin no
+PasswordAuthentication yes
+PubkeyAuthentication yes
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+UsePAM no
+AllowUsers agenttest
+
+MaxAuthTries 6
+MaxSessions 30
+MaxStartups 100
+
+Subsystem sftp internal-sftp
+
+PrintMotd no
+PrintLastLog no
+PidFile /run/sshd.pid

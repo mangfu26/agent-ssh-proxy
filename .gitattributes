@@ -1,0 +1,8 @@
+# 默认：提交时规范化为 LF，检出时按平台转换
+* text=auto
+
+# Shell 脚本必须始终 LF（Linux/macOS 的 bash 与 Windows Git Bash 均无法可靠执行 CRLF 脚本）
+*.sh text eol=lf
+
+# 内嵌前端构建产物：保留原始字节，禁止任何换行转换，保证 go:embed 内容与构建时一致
+internal/web/dist/** -text
