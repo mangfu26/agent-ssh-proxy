@@ -142,7 +142,7 @@ SSH_TEST_USER、SSH_TEST_PASSWORD、SSH_TEST_KEY_FILE
 
 `.github/workflows/check.yml` 在 Windows、Ubuntu、macOS 三个 runner 上执行检查：`npm ci`、`npm run build`（前端类型检查与编译验证）、`go test ./...`、`go vet ./...`。普通分支推送、PR 和手动触发只跑这些检查，不产出构建产物，也不上传 artifact。Go 版本从 `go.mod` 读取，Node 固定 24。
 
-`.github/workflows/release.yml` 只响应 `v*` tag 推送（workflow 权限 `contents: write`），在 ubuntu runner 上完成发版：校验 tag 指向的提交在 `main`、tag 版本与 `core.Version` 一致、从 `CHANGELOG.md` 提取对应版本段落；随后执行同样的前端与 Go 检查，用 `bash scripts/build.sh --skip-frontend --version <版本>` 构建六平台，校验产物文件名必须为 `agent-ssh-proxy` / `agent-ssh-proxy.exe`，逐平台打 zip 并创建 GitHub Release。完整步骤、prerelease 语义与附件命名例外见 [deployment.md](deployment.md) 的「发版流程」。
+`.github/workflows/release.yml` 只响应 `v*` tag 推送（workflow 权限 `contents: write`），在 ubuntu runner 上完成发版：校验 tag 指向的提交在 `main`、tag 版本与 `core.Version` 一致、从 `CHANGELOG.md` 提取对应版本段落；随后执行同样的前端与 Go 检查，用 `bash scripts/build.sh --all --skip-frontend --version <版本>` 构建六平台，校验产物文件名必须为 `agent-ssh-proxy` / `agent-ssh-proxy.exe`，逐平台打 zip 并创建 GitHub Release。完整步骤、prerelease 语义与附件命名例外见 [deployment.md](deployment.md) 的「发版流程」。
 
 ## 代码约定
 

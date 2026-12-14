@@ -91,7 +91,7 @@ bash scripts/build.sh --all --skip-frontend --version 0.1.0
    - tag 版本必须形如 `X.Y.Z` 或 `X.Y.Z-<后缀>`；
    - tag 版本必须与 `core.Version` 完全一致，否则提示先 bump 再打 tag；
    - `CHANGELOG.md` 必须存在以 `## [<版本>]` 开头的段落，并把它提取为 Release 正文。
-5. **构建与测试**：安装 Go（版本取自 `go.mod`）与 Node.js 24，执行 `npm ci`、`npm run build`、`go test ./...`、`go vet ./...`，再用 `bash scripts/build.sh --skip-frontend --version <版本>` 交叉编译六平台（版本经 ldflags 注入）。产物文件名校验与本地构建一致：只能是 `agent-ssh-proxy` 或 `agent-ssh-proxy.exe`。
+5. **构建与测试**：安装 Go（版本取自 `go.mod`）与 Node.js 24，执行 `npm ci`、`npm run build`、`go test ./...`、`go vet ./...`，再用 `bash scripts/build.sh --all --skip-frontend --version <版本>` 交叉编译六平台（版本经 ldflags 注入）。产物文件名校验与本地构建一致：只能是 `agent-ssh-proxy` 或 `agent-ssh-proxy.exe`。
 6. **打包与发布**：把 `dist/<平台>-<架构>/` 逐平台压缩为 `agent-ssh-proxy-<平台>-<架构>.zip`（zip 内保留 `<平台>-<架构>/agent-ssh-proxy[.exe]` 目录结构），然后用 `gh release create` 创建 tag 对应的 GitHub Release：标题为 tag 名，正文为 changelog 段落，附件为六个 zip。
 
 版本号含 `-` 后缀（如 `v0.2.0-rc.1`）时发布为 prerelease（GitHub 标记为预发布，不会成为 `latest`）；否则为正式发布。

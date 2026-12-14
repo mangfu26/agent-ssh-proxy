@@ -97,7 +97,7 @@ jobs:
 
       - name: Build six platforms with tag version
         shell: bash
-        run: bash scripts/build.sh --skip-frontend --version "${{ steps.version.outputs.version }}"
+        run: bash scripts/build.sh --all --skip-frontend --version "${{ steps.version.outputs.version }}"
 
       - name: Verify artifact naming
         shell: bash
