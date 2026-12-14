@@ -86,7 +86,7 @@ async function load(silent = false) {
       terminal_id: terminalFilter.value || undefined,
     }),
     api.listHosts(),
-    api.listTerminals(true),
+    api.listTerminals(),
   ])
   const [t, h, term] = results
   if (t.status === 'fulfilled') tasks.value = t.value

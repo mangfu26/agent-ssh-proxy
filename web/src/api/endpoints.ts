@@ -10,6 +10,7 @@ import type {
   Profile,
   ProfileInput,
   Settings,
+  SettingsInput,
   Task,
   TaskFilters,
   TaskInput,
@@ -23,6 +24,9 @@ export const api = {
 
   settings(): Promise<Settings> {
     return request<Settings>('GET', '/api/settings')
+  },
+  updateSettings(input: SettingsInput): Promise<Settings> {
+    return request<Settings>('PUT', '/api/settings', input)
   },
 
   listHosts(): Promise<Host[]> {
@@ -69,8 +73,8 @@ export const api = {
     })
   },
 
-  listTerminals(showClosed = false): Promise<Terminal[]> {
-    return request<Terminal[]>('GET', `/api/terminals${showClosed ? '?show_closed=true' : ''}`)
+  listTerminals(): Promise<Terminal[]> {
+    return request<Terminal[]>('GET', '/api/terminals')
   },
   createTerminal(input: { profile_id: string; title?: string }): Promise<Terminal> {
     return request<Terminal>('POST', '/api/terminals', input)

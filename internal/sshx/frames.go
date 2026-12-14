@@ -171,27 +171,28 @@ func (p *frameParser) parseEnd(tail string) frameEvent {
 
 // flushBeforeMarker emits the command output that precedes a marker at index
 // i and reports how many leading bytes of p.pending were handled (they may
-// then be dropped). With markerComplete everything before the marker belongs
-// to the framing line and is discarded after the output is emitted. Without a
+// then be dropped). The protocol sentinel ends the real output: bytes before
+// it are command output, while the sentinel itself and everything between it
+// and the marker are protocol noise (xtrace prefixes, prompts) and never reach
+// the output. With markerComplete everything before the marker belongs to the
+// framing line and is discarded after the output is emitted. Without a
 // complete marker line only complete output lines can be emitted: an
 // unterminated line before the marker may still turn out to be a prompt or
 // xtrace prefix, so it is kept.
 func (p *frameParser) flushBeforeMarker(i int, markerComplete bool) int {
 	out := p.pending[:i]
-	if markerComplete {
-		if n := sentinelSuffixLen(out); n > 0 {
-			p.emit(out[:len(out)-n])
-		} else if k := bytes.LastIndexByte(out, '\n'); k >= 0 {
-			p.emit(out[:k+1])
-		}
-		return i
-	}
-	if !p.begun {
+	if !p.begun && !markerComplete {
 		// Output before BEGIN is discarded entirely.
 		return i
 	}
-	if n := sentinelSuffixLen(out); n > 0 {
-		p.emit(out[:len(out)-n])
+	if s, _ := lastSentinel(out); s >= 0 {
+		p.emit(out[:s])
+		return i
+	}
+	if markerComplete {
+		if k := bytes.LastIndexByte(out, '\n'); k >= 0 {
+			p.emit(out[:k+1])
+		}
 		return i
 	}
 	if k := bytes.LastIndexByte(out, '\n'); k >= 0 {
@@ -211,6 +212,21 @@ func (p *frameParser) holdBuffer() {
 		if len(p.pending) > keep {
 			p.pending = append(p.pending[:0], p.pending[len(p.pending)-keep:]...)
 		}
+		return
+	}
+	// A sentinel ends the real output, so everything after it is noise and
+	// must not be emitted while the marker line is still on its way. Drop it,
+	// keeping the sentinel and only the shortest possible split marker prefix
+	// so a marker spread across reads is still recognised.
+	if s, w := lastSentinel(p.pending); s >= 0 {
+		p.emit(p.pending[:s])
+		keep := len(frameMagic) + len(p.token) - 1
+		rest := p.pending[s+w:]
+		if len(rest) > keep {
+			rest = rest[len(rest)-keep:]
+		}
+		p.pending = append(p.pending[:0], p.pending[s:s+w]...)
+		p.pending = append(p.pending, rest...)
 		return
 	}
 	if k := bytes.LastIndexByte(p.pending, '\n'); k >= 0 {
@@ -238,6 +254,20 @@ func (p *frameParser) emit(b []byte) {
 		return
 	}
 	_ = p.sink.WriteOutput(b)
+}
+
+// lastSentinel reports the start index and length of the last protocol
+// sentinel in b, or -1 when b has none. The remote PTY may translate the
+// sentinel's newline to CRLF, so both forms are recognised.
+func lastSentinel(b []byte) (start, width int) {
+	start = -1
+	if i := bytes.LastIndex(b, []byte{0x1d, '\n'}); i >= 0 {
+		start, width = i, 2
+	}
+	if i := bytes.LastIndex(b, []byte{0x1d, '\r', '\n'}); i > start {
+		start, width = i, 3
+	}
+	return start, width
 }
 
 // sentinelSuffixLen reports the length of a protocol sentinel at the end of b.

@@ -1,0 +1,158 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify tag is on main
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "Tag ${GITHUB_REF_NAME} ($(git rev-parse --short HEAD)) 指向的提交不在 main 分支上。" >&2
+            echo "只能对已合入 main 的提交打 tag：先把改动合入 main，再在该提交上打 tag。" >&2
+            exit 1
+          fi
+
+      - name: Resolve and validate version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]]; then
+            echo "非法 tag ${GITHUB_REF_NAME}：版本必须形如 X.Y.Z 或 X.Y.Z-<后缀>。" >&2
+            exit 1
+          fi
+          if ! grep -Fq "Version = \"$version\"" internal/core/types.go; then
+            echo "internal/core/types.go 中的 core.Version 与 tag 版本 ${version} 不一致。" >&2
+            echo "请先把 core.Version bump 到 ${version} 并合入 main，再重新打 tag。" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$version" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "发布版本：$version"
+
+      - name: Extract release notes from CHANGELOG.md
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${{ steps.version.outputs.version }}"
+          awk -v ver="$version" '
+            index($0, "## [" ver "]") == 1 { found = 1; print; next }
+            found && index($0, "## [") == 1 { exit }
+            found { print }
+          ' CHANGELOG.md > release-notes.md
+          if ! grep -q '[^[:space:]]' release-notes.md; then
+            echo "CHANGELOG.md 中缺少版本 ${version} 的段落（需要以 ## [${version}] 开头的标题）。" >&2
+            exit 1
+          fi
+          echo "---- release-notes.md ----"
+          cat release-notes.md
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build frontend
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Test Go
+        run: go test ./...
+
+      - name: Vet Go
+        run: go vet ./...
+
+      - name: Build six platforms with tag version
+        shell: bash
+        run: bash scripts/build.sh --skip-frontend --version "${{ steps.version.outputs.version }}"
+
+      - name: Verify artifact naming
+        shell: bash
+        run: |
+          set -euo pipefail
+          count=0
+          while IFS= read -r file; do
+            base="$(basename "$file")"
+            if [[ "$base" != "agent-ssh-proxy" && "$base" != "agent-ssh-proxy.exe" ]]; then
+              echo "Unexpected artifact name: $file (expected agent-ssh-proxy[.exe], no platform/version suffix)" >&2
+              exit 1
+            fi
+            count=$((count + 1))
+          done < <(find dist -type f)
+          if [[ "$count" -eq 0 ]]; then
+            echo "No build artifact found under dist/" >&2
+            exit 1
+          fi
+
+      - name: Package per-platform zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          dirs=(dist/*/)
+          if [[ "${#dirs[@]}" -eq 0 ]]; then
+            echo "No platform directory found under dist/" >&2
+            exit 1
+          fi
+          for dir in "${dirs[@]}"; do
+            name="$(basename "$dir")"
+            (cd dist && zip -r "../agent-ssh-proxy-${name}.zip" "${name}")
+          done
+          for zipfile in agent-ssh-proxy-*.zip; do
+            platform_arch="${zipfile#agent-ssh-proxy-}"
+            platform_arch="${platform_arch%.zip}"
+            exe="agent-ssh-proxy"
+            case "$platform_arch" in
+              windows-*) exe="agent-ssh-proxy.exe" ;;
+            esac
+            if ! unzip -Z1 "$zipfile" | grep -Fxq "${platform_arch}/${exe}"; then
+              echo "$zipfile 中缺少 ${platform_arch}/${exe}" >&2
+              unzip -Z1 "$zipfile" >&2
+              exit 1
+            fi
+            echo "OK: $zipfile -> ${platform_arch}/${exe}"
+          done
+
+      - name: Create GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          args=(--title "$GITHUB_REF_NAME" --notes-file release-notes.md)
+          if [[ "${{ steps.version.outputs.prerelease }}" == "true" ]]; then
+            args+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" "${args[@]}" agent-ssh-proxy-*.zip

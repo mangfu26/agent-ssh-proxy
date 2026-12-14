@@ -160,6 +160,61 @@ func TestFrameParserStripsSentinelAndChecksShellIdentity(t *testing.T) {
 	}
 }
 
+func TestFrameParserStripsSentinelBeforeNoise(t *testing.T) {
+	const token = "0123456789abcdef"
+	begin := "\x1d\n\x1eAGENTX " + token + " BEGIN\n"
+	end := "\x1eAGENTX " + token + " END 0 4242 4242\n"
+	const payload = "line one\nline two"
+
+	cases := map[string]string{
+		"lf noise":                 "\x1d\n+ ",
+		"crlf noise":               "\x1d\r\n+ ",
+		"lf noise with newlines":   "\x1d\n+ printf '\x1eAGENTX' ...\n+ xtrace noise\n",
+		"crlf noise with newlines": "\x1d\r\n+ trace one\r\n+ trace two\r\n",
+	}
+	for name, noise := range cases {
+		stream := []byte(begin + payload + noise + end)
+		for _, size := range []int{1, 2, 3, 5, 7, 16, 64, len(stream)} {
+			var sink collector
+			var p frameParser
+			p.SetToken(token, &sink)
+			events := feedInChunks(&p, stream, size)
+			if got := sink.String(); got != payload {
+				t.Fatalf("%s, chunk size %d: output = %q, want %q", name, size, got, payload)
+			}
+			if len(events) != 2 || events[1].kind != frameEnd || events[1].rc != 0 || events[1].pid != "4242" {
+				t.Fatalf("%s, chunk size %d: events = %+v", name, size, events)
+			}
+			if len(p.pending) != 0 {
+				t.Fatalf("%s, chunk size %d: parser retained %q", name, size, p.pending)
+			}
+		}
+	}
+}
+
+func TestFrameParserWithoutSentinelKeepsOnlyCompleteLines(t *testing.T) {
+	const token = "beef"
+	begin := "\x1eAGENTX " + token + " BEGIN\n"
+	end := "\x1eAGENTX " + token + " END 0 11 11\n"
+	const payload = "visible\n"
+
+	// Without a sentinel the parser has no way to tell output from a prompt or
+	// xtrace prefix on the marker's line, so only complete lines are output.
+	stream := []byte(begin + payload + "+ partial" + end)
+	for _, size := range []int{1, 2, 3, 7, len(stream)} {
+		var sink collector
+		var p frameParser
+		p.SetToken(token, &sink)
+		events := feedInChunks(&p, stream, size)
+		if got := sink.String(); got != payload {
+			t.Fatalf("chunk size %d: output = %q, want %q", size, got, payload)
+		}
+		if len(events) != 2 || events[1].kind != frameEnd {
+			t.Fatalf("chunk size %d: events = %+v", size, events)
+		}
+	}
+}
+
 func TestFrameParserFlushesUnterminatedOutput(t *testing.T) {
 	const token = "cafe"
 	var sink collector

@@ -136,7 +136,7 @@ async function loadLists(silent = false) {
   if (!silent) loading.value = true
   listError.value = ''
   const results = await Promise.allSettled([
-    api.listTerminals(showClosed.value),
+    api.listTerminals(),
     api.listHosts(),
     api.listProfiles(),
   ])

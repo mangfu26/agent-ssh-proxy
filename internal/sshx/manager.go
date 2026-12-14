@@ -102,7 +102,7 @@ func NewManager(st *store.Store, box *secret.Box, log *slog.Logger, opts Options
 		opts.MaxTerminalsPerHost = 10
 	}
 	if opts.IdleTimeout <= 0 {
-		opts.IdleTimeout = 30 * time.Minute
+		opts.IdleTimeout = 10 * time.Minute
 	}
 	if opts.DialTimeout <= 0 {
 		opts.DialTimeout = 15 * time.Second
@@ -154,6 +154,31 @@ func (m *Manager) WithConfigurationLock(action func()) {
 	m.configMu.Lock()
 	defer m.configMu.Unlock()
 	action()
+}
+
+// ApplySettings replaces the runtime limits. It takes only the manager mutex
+// (never the configuration lock), so callers may invoke it from a
+// configuration mutation. The task output limit applies to tasks submitted
+// after the change; running tasks keep the limit captured when they started.
+func (m *Manager) ApplySettings(s core.RuntimeSettings) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s.MaxTerminalsPerHost > 0 {
+		m.maxPerHost = s.MaxTerminalsPerHost
+	}
+	if s.IdleTimeoutMinutes > 0 {
+		m.idleTimeout = time.Duration(s.IdleTimeoutMinutes) * time.Minute
+	}
+	if s.TaskOutputLimitMiB > 0 {
+		m.outputLimit = int64(s.TaskOutputLimitMiB) << 20
+	}
+}
+
+// outputLimitNow reads the current task output limit under the manager mutex.
+func (m *Manager) outputLimitNow() int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.outputLimit
 }
 
 func (m *Manager) audit(typ, actor, hostID, terminalID, taskID, msg string) {
@@ -509,6 +534,11 @@ func (m *Manager) StartTask(ctx context.Context, req StartTaskRequest) (*core.Ta
 		return nil, false, core.NotFound("terminal")
 	}
 
+	// Capture the output limit before taking the terminal mutex: a task keeps
+	// the limit that was in force when it was submitted, even if the setting
+	// changes while it runs.
+	outputLimit := m.outputLimitNow()
+
 	t.mu.Lock()
 	if t.current != nil || t.status != core.TerminalIdle {
 		busy := t.current != nil || t.status == core.TerminalRunning
@@ -520,7 +550,9 @@ func (m *Manager) StartTask(ctx context.Context, req StartTaskRequest) (*core.Ta
 			"terminal %s is %s and cannot accept commands", req.TerminalID, t.status)
 	}
 
+	taskID := store.NewID("task")
 	task := core.Task{
+		ID:          taskID,
 		TerminalID:  req.TerminalID,
 		HostID:      t.hostID,
 		Command:     req.Command,
@@ -530,7 +562,10 @@ func (m *Manager) StartTask(ctx context.Context, req StartTaskRequest) (*core.Ta
 		Status:      core.TaskQueued,
 		RequestID:   req.RequestID,
 		PayloadHash: hash,
-		OutputPath:  m.outputPath("pending"),
+		// The path is fixed at creation so every task row points at its own
+		// file, including rejected or awaiting_approval rows that never write
+		// one. The file itself is only created when the policy allows running.
+		OutputPath: m.outputPath(taskID),
 	}
 	created, existing, err := m.store.CreateTask(ctx, &task)
 	if err != nil {
@@ -575,21 +610,16 @@ func (m *Manager) StartTask(ctx context.Context, req StartTaskRequest) (*core.Ta
 		return &task, false, nil
 	}
 
-	path := m.outputPath(task.ID)
+	path := task.OutputPath
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.mu.Unlock()
 		_ = m.store.FinishTask(ctx, task.ID, core.TaskFailed, nil, "cannot create output file: "+err.Error())
 		return nil, false, core.Errorf(500, "output_file_failed", "cannot create task output file: %v", err)
 	}
-	if err := m.store.SetTaskOutputPath(ctx, task.ID, path); err != nil {
-		t.mu.Unlock()
-		file.Close()
-		return nil, false, err
-	}
 
 	token := randomToken()
-	ex := newTaskExec(task.ID, token, file, m.outputLimit)
+	ex := newTaskExec(task.ID, token, file, outputLimit)
 	t.current = ex
 	t.status = core.TerminalRunning
 	t.lastActivity = time.Now()
@@ -642,6 +672,7 @@ func (m *Manager) InterruptTask(ctx context.Context, taskID, actor string) (*cor
 	if err := t.interrupt(); err != nil {
 		return nil, core.Errorf(409, "interrupt_failed", "cannot send Ctrl-C: %v", err)
 	}
+	t.touch()
 	m.audit("task.interrupted", actor, task.HostID, task.TerminalID, task.ID, "Ctrl-C sent to the terminal")
 	return &task, nil
 }
@@ -766,6 +797,7 @@ func (m *Manager) reaper() {
 		case <-ticker.C:
 			now := time.Now()
 			m.mu.Lock()
+			idleTimeout := m.idleTimeout
 			terms := make([]*Terminal, 0, len(m.terms))
 			for _, t := range m.terms {
 				terms = append(terms, t)
@@ -787,9 +819,9 @@ func (m *Manager) reaper() {
 					}
 					continue
 				}
-				if status == core.TerminalIdle && idleFor >= m.idleTimeout {
+				if status == core.TerminalIdle && idleFor >= idleTimeout {
 					m.audit("terminal.idle_timeout", "system", t.hostID, t.id, "",
-						fmt.Sprintf("terminal idle for more than %s; closing", m.idleTimeout))
+						fmt.Sprintf("terminal idle for more than %s; closing", idleTimeout))
 					if err := m.CloseTerminal(context.Background(), t.id, "system"); err != nil {
 						m.log.Error("close idle terminal", "terminal", t.id, "error", err)
 					}

@@ -34,41 +34,70 @@ func main() {
 	}
 }
 
+// config holds the parsed command line flags.
+type config struct {
+	listen      string
+	dataDir     string
+	allowRemote bool
+}
+
+// defaultDataDir returns the per-user data directory used when --data-dir is
+// not given: the platform configuration directory (os.UserConfigDir) joined
+// with "agent-ssh-proxy".
+func defaultDataDir() (string, error) {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", fmt.Errorf("cannot determine the user configuration directory; pass --data-dir explicitly: %w", err)
+	}
+	return filepath.Join(base, "agent-ssh-proxy"), nil
+}
+
+// registerFlags defines the command line flags on fs, using defDataDir as the
+// --data-dir default.
+func registerFlags(fs *flag.FlagSet, defDataDir string) *config {
+	c := &config{}
+	fs.StringVar(&c.listen, "listen", "127.0.0.1:8080", "HTTP listen address")
+	fs.StringVar(&c.dataDir, "data-dir", defDataDir,
+		"data directory for the database, token and keys (default: the OS user config directory, e.g. %AppData%\\agent-ssh-proxy on Windows, ~/.config/agent-ssh-proxy on Linux)")
+	fs.BoolVar(&c.allowRemote, "allow-remote", false, "allow listening on a non-loopback address")
+	return c
+}
+
 func run() error {
-	var (
-		listen      = flag.String("listen", "127.0.0.1:8080", "HTTP listen address")
-		dataDir     = flag.String("data-dir", "./data", "data directory for the database, token and keys")
-		allowRemote = flag.Bool("allow-remote", false, "allow listening on a non-loopback address")
-	)
+	defDataDir, err := defaultDataDir()
+	if err != nil {
+		return err
+	}
+	cfg := registerFlags(flag.CommandLine, defDataDir)
 	flag.Parse()
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
-	host, _, err := net.SplitHostPort(*listen)
+	host, _, err := net.SplitHostPort(cfg.listen)
 	if err != nil {
-		return fmt.Errorf("invalid --listen %q: %w", *listen, err)
+		return fmt.Errorf("invalid --listen %q: %w", cfg.listen, err)
 	}
-	if !isLoopbackHost(host) && !*allowRemote {
-		return fmt.Errorf("refusing to listen on non-loopback address %q without --allow-remote", *listen)
+	if !isLoopbackHost(host) && !cfg.allowRemote {
+		return fmt.Errorf("refusing to listen on non-loopback address %q without --allow-remote", cfg.listen)
 	}
 
-	if err := os.MkdirAll(*dataDir, 0o700); err != nil {
+	if err := os.MkdirAll(cfg.dataDir, 0o700); err != nil {
 		return fmt.Errorf("create data dir: %w", err)
 	}
-	_ = os.Chmod(*dataDir, 0o700)
+	_ = os.Chmod(cfg.dataDir, 0o700)
 
-	token, err := loadOrCreateToken(filepath.Join(*dataDir, "api_token"))
+	token, err := loadOrCreateToken(filepath.Join(cfg.dataDir, "api_token"))
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(filepath.Join(*dataDir, "master.key")); errors.Is(err, os.ErrNotExist) {
-		if _, dbErr := os.Stat(filepath.Join(*dataDir, "agent-ssh-proxy.db")); dbErr == nil {
+	if _, err := os.Stat(filepath.Join(cfg.dataDir, "master.key")); errors.Is(err, os.ErrNotExist) {
+		if _, dbErr := os.Stat(filepath.Join(cfg.dataDir, "agent-ssh-proxy.db")); dbErr == nil {
 			return errors.New("master.key is missing for an existing database; restore the key from the data-directory backup")
 		} else if !errors.Is(dbErr, os.ErrNotExist) {
 			return fmt.Errorf("check existing database: %w", dbErr)
 		}
 	}
-	key, err := loadOrCreateKey(filepath.Join(*dataDir, "master.key"))
+	key, err := loadOrCreateKey(filepath.Join(cfg.dataDir, "master.key"))
 	if err != nil {
 		return err
 	}
@@ -77,11 +106,16 @@ func run() error {
 		return err
 	}
 
-	st, err := store.Open(filepath.Join(*dataDir, "agent-ssh-proxy.db"))
+	st, err := store.Open(filepath.Join(cfg.dataDir, "agent-ssh-proxy.db"))
 	if err != nil {
 		return err
 	}
 	defer st.Close()
+
+	settings, err := st.GetSettings(context.Background())
+	if err != nil {
+		return fmt.Errorf("load settings: %w", err)
+	}
 
 	terms, tasks, err := st.RecoverAfterRestart(context.Background())
 	if err != nil {
@@ -92,12 +126,12 @@ func run() error {
 	}
 
 	manager, err := sshx.NewManager(st, box, logger, sshx.Options{
-		DataDir:             *dataDir,
-		MaxTerminalsPerHost: 10,
-		IdleTimeout:         30 * time.Minute,
+		DataDir:             cfg.dataDir,
+		MaxTerminalsPerHost: settings.MaxTerminalsPerHost,
+		IdleTimeout:         time.Duration(settings.IdleTimeoutMinutes) * time.Minute,
 		DialTimeout:         15 * time.Second,
 		StartupTimeout:      20 * time.Second,
-		OutputLimit:         100 << 20,
+		OutputLimit:         int64(settings.TaskOutputLimitMiB) << 20,
 	})
 	if err != nil {
 		return err
@@ -105,16 +139,14 @@ func run() error {
 	defer manager.Close()
 
 	api := httpapi.New(st, box, manager, logger, httpapi.Options{
-		Listen:              *listen,
-		DataDir:             *dataDir,
-		MaxTerminalsPerHost: 10,
-		IdleTimeoutMinutes:  30,
-		Token:               token,
-		Version:             core.Version,
+		Listen:  cfg.listen,
+		DataDir: cfg.dataDir,
+		Token:   token,
+		Version: core.Version,
 	})
 	api.SetMCPHandler(mcpserver.Handler(st, manager, logger, core.Version))
 
-	ln, err := net.Listen("tcp", *listen)
+	ln, err := net.Listen("tcp", cfg.listen)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
@@ -131,7 +163,7 @@ func run() error {
 	fmt.Printf("listening on http://%s\n", addr)
 	fmt.Printf("console: http://%s/#token=%s\n", base, token)
 	fmt.Printf("mcp endpoint: http://%s/mcp\n", base)
-	fmt.Printf("data dir: %s\n", *dataDir)
+	fmt.Printf("data dir: %s\n", cfg.dataDir)
 	fmt.Println("press Ctrl-C to stop")
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

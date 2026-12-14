@@ -9,7 +9,11 @@ import (
 )
 
 // Version is the application version reported by /healthz and /api/settings.
-const Version = "0.1.0"
+// It is the default for local builds; release CI checks it against the pushed
+// git tag and overrides it with -ldflags "-X agent-ssh-proxy/internal/core.Version=<version>".
+// It must stay a package-level variable because the linker's -X flag only
+// patches string variables, not constants.
+var Version = "0.1.0"
 
 // TimeFormat is the RFC3339 layout used for every timestamp on the wire.
 const TimeFormat = time.RFC3339
@@ -133,7 +137,17 @@ type AuditEntry struct {
 	CreatedAt  string  `json:"created_at"`
 }
 
-// Settings is the read-only settings payload.
+// RuntimeSettings are the operator-tunable settings persisted in the store.
+// They are applied to the terminal manager at startup and on every update.
+type RuntimeSettings struct {
+	IdleTimeoutMinutes  int `json:"idle_timeout_minutes"`
+	MaxTerminalsPerHost int `json:"max_terminals_per_host"`
+	TaskOutputLimitMiB  int `json:"task_output_limit_mib"`
+}
+
+// Settings is the settings payload returned by GET /api/settings. The runtime
+// limits are read from the store; listen, data_dir, version and mcp_endpoint
+// are fixed for the lifetime of the process.
 type Settings struct {
 	Listen              string `json:"listen"`
 	DataDir             string `json:"data_dir"`
@@ -141,6 +155,7 @@ type Settings struct {
 	Version             string `json:"version"`
 	MCPEndpoint         string `json:"mcp_endpoint"`
 	IdleTimeoutMinutes  int    `json:"idle_timeout_minutes"`
+	TaskOutputLimitMiB  int    `json:"task_output_limit_mib"`
 }
 
 // OutputChunk is the incremental task output payload.

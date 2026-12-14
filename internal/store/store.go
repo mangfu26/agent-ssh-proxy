@@ -121,6 +121,16 @@ func (s *Store) migrate() error {
 			created_at TEXT NOT NULL
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_audit_host ON audit(host_id)`,
+		`CREATE TABLE IF NOT EXISTS settings (
+			id INTEGER PRIMARY KEY CHECK (id = 1),
+			idle_timeout_minutes INTEGER NOT NULL DEFAULT 10,
+			max_terminals_per_host INTEGER NOT NULL DEFAULT 10,
+			task_output_limit_mib INTEGER NOT NULL DEFAULT 100
+		)`,
+		// The single settings row always exists; this insert is a no-op once it
+		// does, so migrations stay idempotent and never reset tuned values.
+		`INSERT INTO settings (id, idle_timeout_minutes, max_terminals_per_host, task_output_limit_mib)
+		 SELECT 1, 10, 10, 100 WHERE NOT EXISTS (SELECT 1 FROM settings WHERE id = 1)`,
 	}
 	for _, stmt := range schema {
 		if _, err := s.db.Exec(stmt); err != nil {
@@ -138,6 +148,32 @@ func NewID(prefix string) string {
 		return fmt.Sprintf("%s_%d", prefix, time.Now().UnixNano())
 	}
 	return prefix + "_" + hex.EncodeToString(b)
+}
+
+// ---------- settings ----------
+
+// GetSettings returns the single persisted settings row. migrate() guarantees
+// the row exists.
+func (s *Store) GetSettings(ctx context.Context) (core.RuntimeSettings, error) {
+	var v core.RuntimeSettings
+	err := s.db.QueryRowContext(ctx,
+		`SELECT idle_timeout_minutes, max_terminals_per_host, task_output_limit_mib FROM settings WHERE id=1`).
+		Scan(&v.IdleTimeoutMinutes, &v.MaxTerminalsPerHost, &v.TaskOutputLimitMiB)
+	if err != nil {
+		return v, fmt.Errorf("store: get settings: %w", err)
+	}
+	return v, nil
+}
+
+// UpdateSettings replaces the whole settings row.
+func (s *Store) UpdateSettings(ctx context.Context, v core.RuntimeSettings) error {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE settings SET idle_timeout_minutes=?, max_terminals_per_host=?, task_output_limit_mib=? WHERE id=1`,
+		v.IdleTimeoutMinutes, v.MaxTerminalsPerHost, v.TaskOutputLimitMiB)
+	if err != nil {
+		return fmt.Errorf("store: update settings: %w", err)
+	}
+	return requireAffected(res)
 }
 
 // ---------- hosts ----------
@@ -657,14 +693,6 @@ func (s *Store) CreateTask(ctx context.Context, t *core.Task) (created bool, exi
 		return false, nil, fmt.Errorf("store: create task: %w", err)
 	}
 	return true, nil, nil
-}
-
-func (s *Store) SetTaskOutputPath(ctx context.Context, id, path string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE tasks SET output_path=? WHERE id=?`, path, id)
-	if err != nil {
-		return fmt.Errorf("store: set task output path: %w", err)
-	}
-	return nil
 }
 
 func (s *Store) StartTask(ctx context.Context, id string) error {

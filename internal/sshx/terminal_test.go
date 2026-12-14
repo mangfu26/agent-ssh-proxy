@@ -258,6 +258,32 @@ func TestConcurrentTaskRejectedAndIdempotentRequest(t *testing.T) {
 	}
 }
 
+type denyAllPolicy struct{}
+
+func (denyAllPolicy) Evaluate(context.Context, PolicyRequest) (PolicyDecision, string, error) {
+	return PolicyDeny, "denied by the test policy", nil
+}
+
+func TestRejectedTaskStillGetsItsOwnOutputPath(t *testing.T) {
+	env := newTestEnv(t, func(o *Options) { o.Policy = denyAllPolicy{} })
+	env.trust()
+	env.open()
+
+	task := env.run("echo nope")
+	done := env.wait(task.ID)
+	if done.Status != core.TaskRejected {
+		t.Fatalf("status = %s, want rejected", done.Status)
+	}
+	if want := env.mgr.outputPath(done.ID); done.OutputPath != want {
+		t.Fatalf("output path = %q, want %q", done.OutputPath, want)
+	}
+	// The path is assigned at creation, but the file only appears once the
+	// policy allows the command to run.
+	if _, err := os.Stat(env.mgr.outputPath(done.ID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("rejected task created its output file: err=%v", err)
+	}
+}
+
 func TestDisconnectMarksTaskUnknown(t *testing.T) {
 	env := newTestEnv(t)
 	env.trust()
@@ -319,6 +345,39 @@ func TestTerminalLimitPerHost(t *testing.T) {
 	}
 	if _, err := env.mgr.CreateTerminal(context.Background(), env.profile.ID, "term", "test"); err != nil {
 		t.Fatalf("create terminal after close: %v", err)
+	}
+}
+
+func TestApplySettingsUpdatesRuntimeLimits(t *testing.T) {
+	env := newTestEnv(t, func(o *Options) { o.MaxTerminalsPerHost = 3 })
+	env.trust()
+
+	env.mgr.ApplySettings(core.RuntimeSettings{
+		IdleTimeoutMinutes:  5,
+		MaxTerminalsPerHost: 1,
+		TaskOutputLimitMiB:  2,
+	})
+
+	env.mgr.mu.Lock()
+	maxPerHost, idleTimeout, outputLimit := env.mgr.maxPerHost, env.mgr.idleTimeout, env.mgr.outputLimit
+	env.mgr.mu.Unlock()
+	if maxPerHost != 1 {
+		t.Fatalf("maxPerHost = %d, want 1", maxPerHost)
+	}
+	if idleTimeout != 5*time.Minute {
+		t.Fatalf("idleTimeout = %s, want 5m", idleTimeout)
+	}
+	if outputLimit != 2<<20 {
+		t.Fatalf("outputLimit = %d, want %d", outputLimit, int64(2)<<20)
+	}
+
+	// The lowered per-host limit applies to the next terminal immediately.
+	if _, err := env.mgr.CreateTerminal(context.Background(), env.profile.ID, "term", "test"); err != nil {
+		t.Fatalf("first terminal: %v", err)
+	}
+	_, err := env.mgr.CreateTerminal(context.Background(), env.profile.ID, "term", "test")
+	if apiCode(err) != "too_many_terminals" {
+		t.Fatalf("second terminal => %v (code %q), want too_many_terminals", err, apiCode(err))
 	}
 }
 

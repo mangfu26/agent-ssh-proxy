@@ -62,7 +62,7 @@ async function load(silent = false) {
     const [taskResult, hostResult, terminalResult] = await Promise.allSettled([
       api.getTask(taskId.value),
       api.listHosts(),
-      api.listTerminals(true),
+      api.listTerminals(),
     ])
     if (taskResult.status === 'fulfilled') {
       task.value = taskResult.value

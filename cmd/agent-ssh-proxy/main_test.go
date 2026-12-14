@@ -2,10 +2,53 @@ package main
 
 import (
 	"bytes"
+	"flag"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestDefaultDataDirJoinsUserConfigDir(t *testing.T) {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		t.Skipf("os.UserConfigDir unavailable on this platform: %v", err)
+	}
+	dir, err := defaultDataDir()
+	if err != nil {
+		t.Fatalf("defaultDataDir: %v", err)
+	}
+	want := filepath.Join(base, "agent-ssh-proxy")
+	if dir != want {
+		t.Fatalf("defaultDataDir = %q, want %q", dir, want)
+	}
+	if !filepath.IsAbs(dir) {
+		t.Fatalf("defaultDataDir = %q, want an absolute path", dir)
+	}
+}
+
+func TestDataDirFlagDefaultsAndOverride(t *testing.T) {
+	def, err := defaultDataDir()
+	if err != nil {
+		t.Skipf("default data dir unavailable on this platform: %v", err)
+	}
+
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	cfg := registerFlags(fs, def)
+	if cfg.dataDir != def {
+		t.Fatalf("default --data-dir = %q, want %q", cfg.dataDir, def)
+	}
+	if cfg.listen != "127.0.0.1:8080" || cfg.allowRemote {
+		t.Fatalf("defaults = %+v", cfg)
+	}
+
+	custom := filepath.Join(t.TempDir(), "custom-data")
+	if err := fs.Parse([]string{"--data-dir", custom}); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if cfg.dataDir != custom {
+		t.Fatalf("explicit --data-dir = %q, want %q", cfg.dataDir, custom)
+	}
+}
 
 func TestLoopbackListenClassification(t *testing.T) {
 	tests := map[string]bool{

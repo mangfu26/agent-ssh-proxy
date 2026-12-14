@@ -131,7 +131,7 @@ printf '\035\n\036AGENTX <token> BEGIN\n'; eval '<已单引号转义的 command>
 | `awaiting_approval` | 策略返回 `Pending` | 当前版本没有审批或恢复接口，任务停在此状态；服务重启后按未完成任务转为 `unknown`。 |
 | `running` | 命令写入远端 Shell 后 | 收到有效 END 转为 `succeeded`/`failed`；否则可能转 `unknown`/`cancelled`。 |
 | `succeeded` | END 的 `rc == 0` 且 PID 校验通过 | 终态。 |
-| `failed` | END 的 `rc != 0` 且 PID 校验通过 | 终态；保存退出码。 |
+| `failed` | END 的 `rc != 0` 且 PID 校验通过；策略求值出错；输出文件创建失败 | 终态；END 路径保存退出码，后两种进入方式 `exit_code` 为空且没有 END 帧。 |
 | `rejected` | 策略返回 `Deny` | 终态，不写远端；写审计事件。 |
 | `unknown` | 未收到 END、END 畸形、PID 不匹配、连接断开或服务重启 | 终态；结果不可确认，必须检查远端实际状态。 |
 | `cancelled` | 终端关闭时仍有当前任务 | 终态；不伪造远端退出码。 |
@@ -144,6 +144,8 @@ printf '\035\n\036AGENTX <token> BEGIN\n'; eval '<已单引号转义的 command>
 - 连接断开时输出泵先处理已到达的全部帧，再报告断开；已经收到 END 的任务不会被改写为 unknown。
 - 服务重启时，`queued`、`evaluating`、`awaiting_approval`、`running` 统一转为 `unknown`，错误为“server restarted before the task completed”。
 - 命令写入失败时任务转 `unknown`，API 返回 `terminal_not_connected`。
+- 策略求值返回错误时任务转 `failed`，错误为“policy evaluation failed: …”，命令不写入远端，没有 END 帧，`exit_code` 为空。
+- 输出文件创建失败时任务转 `failed`，错误为“cannot create output file: …”，API 返回 `500 output_file_failed`；命令不写入远端，没有 END 帧，`exit_code` 为空。
 
 任务创建与幂等：
 
@@ -154,21 +156,22 @@ printf '\035\n\036AGENTX <token> BEGIN\n'; eval '<已单引号转义的 command>
 
 ## 输出存储与字节游标
 
-- 每个任务在 `data/output/<task-id>.log` 写原始字节，文件权限 `0600`。
+- 每个任务行的输出路径固定为数据目录下的 `output/<task-id>.log`，文件权限 `0600`；任务在创建时就记录该路径，与任务是否执行无关（`rejected`、`awaiting_approval`、`failed` 同样记录）。
+- 输出文件只在策略允许执行、命令即将写入远端时创建；未执行的任务只有路径、没有文件。
 - 单任务默认上限 100 MiB（104,857,600 字节）。达到上限后：
   - 只保留上限内的字节；
   - 后续输出继续被排空但不写入文件；
   - 任务行置 `output_truncated=true`，并写审计事件 `task.output_truncated`；
   - 任务仍可正常结束，END 仍会被解析。
-- 读取接口按**字节偏移**分页，不按字符：
-  - `offset` 为负按 0 处理；
-  - `limit <= 0` 使用默认 65536 字节，`limit > 1 MiB` 截到 1 MiB；
+- 读取按**字节偏移**分页，不按字符：
+  - 内部读取函数把负 `offset` 按 0 处理；HTTP 读取接口在调用读取前拒绝负值，返回 `400 invalid_offset`；MCP 的 `commands_output` 不做该校验，负 `offset` 同样按 0 处理；
+  - 内部读取函数对 `limit <= 0` 使用默认 65536 字节，`limit > 1 MiB` 截到 1 MiB；HTTP 读取接口把非正的 `limit` 判为 `400 invalid_limit`，超过 1 MiB 时截到 1 MiB；
   - `offset` 超过文件大小时按文件末尾处理；
   - 如果本页没有读到文件末尾，会去掉末尾不完整的 UTF-8 序列，保证 JSON 中的 `data` 不含半个字符；若单个 rune 大于整页则无法保证；
   - `next_offset = offset + 本页实际返回字节数`；
   - `has_more = next_offset < 当前文件大小`。
 - `has_more: false` 只表示当前读到了文件末尾；任务仍在运行时后续可能继续产生输出。
-- 任务没有输出路径或文件不存在时，返回空 `data`、`next_offset=0`、`has_more=false`。
+- 任务未执行、输出文件不存在时，返回空 `data`、`next_offset=0`、`has_more=false`。
 - 输出文件不会因任务完成、终端关闭或配置删除而自动清理。
 
 ## 中断语义
@@ -186,8 +189,8 @@ printf '\035\n\036AGENTX <token> BEGIN\n'; eval '<已单引号转义的 command>
 | SSH 拨号超时 | 15 秒 | 建连、握手与认证。 |
 | 启动超时 | 20 秒 | 打开 session/PTY/Shell 以及等待启动帧。 |
 | API 触发的 SSH 操作上限 | 90 秒 | 创建终端与测试连接；关闭终端使用 15 秒。 |
-| 心跳间隔 | 30 秒 | `keepalive@openssh.com`；失败即关闭连接。 |
+| 心跳间隔 | 30 秒 | `keepalive@openssh.com`；失败即关闭连接；心跳不刷新终端活动时间。 |
 | 空闲扫描间隔 | 20 秒 | 关闭 `idle` 超过空闲阈值的终端。 |
-| 空闲阈值 | 30 分钟 | 依据终端最后活动时间。 |
+| 空闲阈值 | 默认 10 分钟，可在设置中配置 | 依据终端最后活动时间；活动时间由控制操作（创建终端、提交任务、中断任务）与任务完成刷新，心跳与远端输出不计入。 |
 
 API 的等待超时或客户端断开不等于远端命令停止；任务结果仍以帧协议和后续状态查询为准。见 [api.md](api.md)。

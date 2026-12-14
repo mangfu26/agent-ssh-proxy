@@ -18,10 +18,6 @@ export function captureTokenFromUrl(): boolean {
     const match = hash.match(/(?:^|&)token=([^&]*)/)
     if (match) candidate = match[1]
   }
-  if (!candidate) {
-    const queryToken = url.searchParams.get('token')
-    if (queryToken) candidate = queryToken
-  }
   if (!candidate) return false
 
   let decoded = candidate
@@ -34,7 +30,6 @@ export function captureTokenFromUrl(): boolean {
 
   saveToken(decoded)
   url.hash = ''
-  url.searchParams.delete('token')
   history.replaceState(null, '', `${url.pathname}${url.search}`)
   return true
 }

@@ -42,12 +42,10 @@ func newTestServer(t *testing.T) *Server {
 		st.Close()
 	})
 	return New(st, box, mgr, log, Options{
-		Listen:              "127.0.0.1:8080",
-		DataDir:             dir,
-		MaxTerminalsPerHost: 10,
-		IdleTimeoutMinutes:  30,
-		Token:               testToken,
-		Version:             core.Version,
+		Listen:  "127.0.0.1:8080",
+		DataDir: dir,
+		Token:   testToken,
+		Version: core.Version,
 	})
 }
 
@@ -231,11 +229,143 @@ func TestSettingsShape(t *testing.T) {
 		t.Fatalf("decode: %v", err)
 	}
 	if settings.MaxTerminalsPerHost != 10 || settings.MCPEndpoint != "/mcp" ||
-		settings.IdleTimeoutMinutes != 30 || settings.Version != core.Version {
+		settings.IdleTimeoutMinutes != 10 || settings.TaskOutputLimitMiB != 100 ||
+		settings.Version != core.Version || settings.Listen == "" || settings.DataDir == "" {
 		t.Fatalf("settings = %+v", settings)
 	}
 	if !strings.Contains(rec.Body.String(), `"data_dir"`) {
 		t.Fatalf("settings body = %s", rec.Body.String())
+	}
+}
+
+func TestSettingsUpdateIsPartialAndLive(t *testing.T) {
+	s := newTestServer(t)
+
+	rec := s.do(t, request{
+		method: "PUT", path: "/api/settings",
+		body: `{"idle_timeout_minutes":45}`,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("partial update status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var settings core.Settings
+	if err := json.Unmarshal(rec.Body.Bytes(), &settings); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if settings.IdleTimeoutMinutes != 45 || settings.MaxTerminalsPerHost != 10 || settings.TaskOutputLimitMiB != 100 {
+		t.Fatalf("settings after partial update = %+v", settings)
+	}
+
+	// The other two fields change and the first one is kept.
+	rec = s.do(t, request{
+		method: "PUT", path: "/api/settings",
+		body: `{"max_terminals_per_host":4,"task_output_limit_mib":250}`,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("second update status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &settings); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if settings.IdleTimeoutMinutes != 45 || settings.MaxTerminalsPerHost != 4 || settings.TaskOutputLimitMiB != 250 {
+		t.Fatalf("settings after second update = %+v", settings)
+	}
+
+	// GET reports the live, persisted values and the static fields as well.
+	rec = s.do(t, request{method: "GET", path: "/api/settings"})
+	if err := json.Unmarshal(rec.Body.Bytes(), &settings); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if settings.IdleTimeoutMinutes != 45 || settings.MaxTerminalsPerHost != 4 ||
+		settings.TaskOutputLimitMiB != 250 || settings.MCPEndpoint != "/mcp" || settings.Version != core.Version {
+		t.Fatalf("settings after GET = %+v", settings)
+	}
+	stored, err := s.store.GetSettings(context.Background())
+	if err != nil {
+		t.Fatalf("store settings: %v", err)
+	}
+	if stored != (core.RuntimeSettings{IdleTimeoutMinutes: 45, MaxTerminalsPerHost: 4, TaskOutputLimitMiB: 250}) {
+		t.Fatalf("stored settings = %+v", stored)
+	}
+
+	// Boundary values are accepted.
+	rec = s.do(t, request{
+		method: "PUT", path: "/api/settings",
+		body: `{"idle_timeout_minutes":1,"max_terminals_per_host":100,"task_output_limit_mib":1024}`,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("boundary status = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Every change is audited with the old and new value.
+	rec = s.do(t, request{method: "GET", path: "/api/audit"})
+	var entries []core.AuditEntry
+	if err := json.Unmarshal(rec.Body.Bytes(), &entries); err != nil {
+		t.Fatalf("decode audit: %v", err)
+	}
+	var updated int
+	var messages []string
+	for _, e := range entries {
+		if e.Type == "settings.updated" {
+			updated++
+			messages = append(messages, e.Message)
+		}
+	}
+	if updated != 3 {
+		t.Fatalf("settings.updated entries = %d (%v), want 3", updated, messages)
+	}
+	joined := strings.Join(messages, "\n")
+	for _, want := range []string{
+		"idle_timeout_minutes 10 -> 45",
+		"max_terminals_per_host 10 -> 4",
+		"task_output_limit_mib 100 -> 250",
+		"idle_timeout_minutes 45 -> 1",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("audit messages %q do not contain %q", joined, want)
+		}
+	}
+}
+
+func TestSettingsUpdateRejectsInvalidValues(t *testing.T) {
+	s := newTestServer(t)
+	cases := []struct{ name, body string }{
+		{"no fields", `{}`},
+		{"null fields", `{"idle_timeout_minutes":null}`},
+		{"empty body", ``},
+		{"wrong type", `{"idle_timeout_minutes":"ten"}`},
+		{"idle below minimum", `{"idle_timeout_minutes":0}`},
+		{"idle above maximum", `{"idle_timeout_minutes":10081}`},
+		{"terminals below minimum", `{"max_terminals_per_host":0}`},
+		{"terminals above maximum", `{"max_terminals_per_host":101}`},
+		{"output below minimum", `{"task_output_limit_mib":0}`},
+		{"output above maximum", `{"task_output_limit_mib":1025}`},
+		{"two documents", `{"idle_timeout_minutes":5}{"idle_timeout_minutes":6}`},
+	}
+	for _, tc := range cases {
+		rec := s.do(t, request{method: "PUT", path: "/api/settings", body: tc.body})
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s: status = %d, want 400: %s", tc.name, rec.Code, rec.Body.String())
+		}
+		var body errorBody
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("%s: decode: %v", tc.name, err)
+		}
+		if body.Code != "invalid_settings" || body.Error == "" {
+			t.Fatalf("%s: body = %+v", tc.name, body)
+		}
+	}
+
+	stored, err := s.store.GetSettings(context.Background())
+	if err != nil {
+		t.Fatalf("store settings: %v", err)
+	}
+	if stored != (core.RuntimeSettings{IdleTimeoutMinutes: 10, MaxTerminalsPerHost: 10, TaskOutputLimitMiB: 100}) {
+		t.Fatalf("rejected updates changed stored settings: %+v", stored)
+	}
+	rec := s.do(t, request{method: "GET", path: "/api/audit"})
+	if strings.Contains(rec.Body.String(), "settings.updated") {
+		t.Fatalf("rejected updates were audited: %s", rec.Body.String())
 	}
 }
 

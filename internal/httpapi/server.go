@@ -24,14 +24,14 @@ import (
 	"agent-ssh-proxy/internal/web"
 )
 
-// Options configures the API server.
+// Options configures the API server. The runtime limits are not part of it:
+// they are persisted in the store and applied to the terminal manager, so
+// GET /api/settings always reports the live values.
 type Options struct {
-	Listen              string
-	DataDir             string
-	MaxTerminalsPerHost int
-	IdleTimeoutMinutes  int
-	Token               string
-	Version             string
+	Listen  string
+	DataDir string
+	Token   string
+	Version string
 }
 
 // Server wires the HTTP API to the store and terminal manager.
@@ -101,7 +101,8 @@ func (s *Server) configMutation(next http.HandlerFunc) http.Handler {
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 
-	s.mux.Handle("GET /api/settings", s.protect(http.HandlerFunc(s.handleSettings)))
+	s.mux.Handle("GET /api/settings", s.protect(http.HandlerFunc(s.handleGetSettings)))
+	s.mux.Handle("PUT /api/settings", s.protect(s.configMutation(s.handleUpdateSettings)))
 	s.mux.Handle("GET /api/audit", s.protect(http.HandlerFunc(s.handleAudit)))
 
 	s.mux.Handle("GET /api/hosts", s.protect(http.HandlerFunc(s.handleListHosts)))
@@ -244,17 +245,6 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": s.opts.Version})
 }
 
-func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, core.Settings{
-		Listen:              s.opts.Listen,
-		DataDir:             s.opts.DataDir,
-		MaxTerminalsPerHost: s.opts.MaxTerminalsPerHost,
-		Version:             s.opts.Version,
-		MCPEndpoint:         "/mcp",
-		IdleTimeoutMinutes:  s.opts.IdleTimeoutMinutes,
-	})
-}
-
 // handleStatic serves the embedded SPA with index.html fallback.
 func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -324,29 +314,35 @@ type errorBody struct {
 const maxJSONBody = 1 << 20
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
-	if r.Body == nil {
-		writeErr(w, http.StatusBadRequest, "invalid_json", "request body is required")
-		return false
-	}
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxJSONBody))
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid_json", "cannot read request body: "+err.Error())
-		return false
-	}
-	if len(bytes.TrimSpace(data)) == 0 {
-		writeErr(w, http.StatusBadRequest, "invalid_json", "request body is required")
-		return false
-	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	if err := dec.Decode(v); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid_json", "cannot parse request body: "+err.Error())
-		return false
-	}
-	if err := dec.Decode(new(any)); err != io.EOF {
-		writeErr(w, http.StatusBadRequest, "invalid_json", "request body must contain a single JSON document")
+	if err := decodeBody(w, r, v); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return false
 	}
 	return true
+}
+
+// decodeBody reads a single bounded JSON document from the request body and
+// returns the reason it could not be decoded. It writes nothing, so callers
+// that need a different error code can render the failure themselves.
+func decodeBody(w http.ResponseWriter, r *http.Request, v any) error {
+	if r.Body == nil {
+		return errors.New("request body is required")
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxJSONBody))
+	if err != nil {
+		return errors.New("cannot read request body: " + err.Error())
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return errors.New("request body is required")
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if err := dec.Decode(v); err != nil {
+		return errors.New("cannot parse request body: " + err.Error())
+	}
+	if err := dec.Decode(new(any)); err != io.EOF {
+		return errors.New("request body must contain a single JSON document")
+	}
+	return nil
 }
 
 func (s *Server) audit(typ, actor, hostID, terminalID, taskID, message string) {

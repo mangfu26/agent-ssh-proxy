@@ -39,7 +39,7 @@
 
 - 首次启动生成 32 字节随机数，以 64 个十六进制字符写入 `api_token`，权限 `0600`；使用独占创建。
 - 已有令牌文件只要长度不少于 32 个字符且不含空白就被接受；过短、含空白或不可读时服务拒绝启动，**不会覆盖**。
-- 所有 REST 与 MCP 请求使用 `Authorization: Bearer <token>`；比较时先检查长度，再用常量时间比较，避免时序侧信道。
+- 所有 REST 与 MCP 请求使用 `Authorization: Bearer <token>`；`/healthz` 与 Web 静态资源是公开例外，不需要令牌。比较时先检查长度，再用常量时间比较，避免时序侧信道。
 - 启动日志会打印带 `#token=...` 的 Web 管理链接。该令牌会出现在终端输出/进程日志中，应避免在共享终端或日志采集系统中泄露。
 - 浏览器把令牌保存在 `sessionStorage`（键 `agent-ssh-proxy.token`），登录后从地址栏移除 `#token=`；关闭会话后不持久化到 `localStorage`。
 - 没有令牌过期、刷新、吊销列表或多令牌机制。轮换方式：停止服务，用一个新的、满足长度要求的令牌替换 `api_token` 文件，再启动；旧令牌随即失效。删除令牌文件会让服务在下次启动时生成新令牌。
@@ -76,13 +76,14 @@
 ## 同源、请求体与输出限制
 
 - JSON 请求体上限 1 MiB，且必须是单个 JSON 文档，降低内存滥用风险。
-- 单任务输出上限 100 MiB；超过后丢弃后续字节并标记 `output_truncated`，不会无限写盘。
-- 每主机最多 10 个活动终端；任务列表默认返回最近 500 条，审计读取上限 1000 条。
+- 单任务输出上限默认 100 MiB，可在设置中调整；超过后丢弃后续字节并标记 `output_truncated`，不会无限写盘。
+- 每主机活动终端上限默认 10 个，可在设置中调整；任务列表默认返回最近 500 条，审计读取上限 1000 条。
+- 修改运行时设置（`PUT /api/settings`）属于配置写操作，需要 Bearer 令牌并通过同源检查；服务没有只读权限角色，任何持有令牌的调用方都能修改设置。
 - 没有全局限额、自动清理、速率限制或并发请求上限；部署方需自行保护磁盘和 CPU。
 
 ## 审计与秘密处理
 
-审计记录配置、信任、终端和任务生命周期事件，例如 `host.created`、`credential.updated`、`host.trusted`、`terminal.opened`、`terminal.disconnected`、`task.started`、`task.succeeded`、`task.unknown`、`task.output_truncated`。
+审计记录配置、信任、终端和任务生命周期事件，例如 `host.created`、`credential.updated`、`settings.updated`、`host.trusted`、`terminal.opened`、`terminal.disconnected`、`task.started`、`task.succeeded`、`task.unknown`、`task.output_truncated`。
 
 - 审计消息不包含密码、私钥或口令；凭据相关事件只记录名称和类型。
 - 任务表保存完整命令文本，审计只记录 `purpose` 和状态/错误摘要；命令本身可能包含业务敏感信息。
@@ -94,14 +95,15 @@
 
 - 所有调用方共享一个令牌，无法区分“谁做了什么”；`actor_id`、`agent_id` 只是请求方自报的来源标记，可被任意伪造。
 - 无法按用户限制可访问的主机、命令或终端；也无法只读授权。
-- 令牌泄露等同于服务完全失守：可读取/替换凭据、连接任意已配置主机、执行任意命令。
+- 令牌泄露等同于服务完全失守：可读取/替换凭据、修改运行时设置、连接任意已配置主机、执行任意命令。
 - 服务没有内建 TLS、账户锁定、MFA（Multi-Factor Authentication，多因素认证）或审计告警。
 
 如果需要多用户或对外服务，应在服务前增加认证代理/网关，并保持服务本身只监听回环地址；同时把 `actor_id`/`agent_id` 视为不可信标签，而不是授权依据。
 
 ## 数据目录保护
 
-- 数据目录以 `0700` 创建；`api_token`、`master.key` 和任务输出文件为 `0600`；任务输出目录为 `0700`。
+- 数据目录默认位于系统标准配置目录下的 `agent-ssh-proxy`（Go `os.UserConfigDir`），可用 `--data-dir` 覆盖；分平台路径见 [deployment.md](deployment.md)。
+- 数据目录以 `0700` 创建；`api_token`、`master.key` 和任务输出文件为 `0600`；任务输出目录为 `0700`。这些模式位只在 POSIX 平台产生等价的访问控制；Windows 上 `os.Chmod` 只影响只读位，不提供等价的 ACL（Access Control List，访问控制列表）保护，需要部署方用 NTFS 权限限制数据目录。
 - 同一数据目录不应由多个服务进程共用；不要用多个实例共享数据库、令牌或主密钥。
 - 备份、迁移或复制时，把整个目录一起处理；恢复时保持文件权限，并确认运行账户仍是唯一可读用户。
 - 服务关闭时使用 SIGINT/SIGTERM 触发优雅停止；但即使异常退出，WAL 模式下的 SQLite 仍可恢复。

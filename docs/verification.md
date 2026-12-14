@@ -16,11 +16,15 @@
 | `go vet ./...` | 无诊断。 |
 | `go test ./internal/sshx ./internal/store -count=3` | 三轮通过，无 flake。 |
 | 六平台交叉编译（windows/linux/darwin × amd64/arm64） | 全部成功，产物为 `dist/<平台>-<架构>/agent-ssh-proxy[.exe]`。 |
-| 产物命名校验（CI 步骤的本地等价逻辑） | 通过：正确命名接受；平台后缀、版本号后缀、空产物均拒绝。CI 上该步骤尚未实际运行。 |
+| 产物命名校验（release 流水线步骤的本地等价逻辑） | 通过：正确命名接受；平台后缀、版本号后缀、空产物均拒绝。该步骤只在 tag 发版流水线执行，尚未在 CI 上实际运行。 |
+| 版本注入（`-ldflags -X agent-ssh-proxy/internal/core.Version=...`） | 通过：注入构建的启动横幅显示 `9.9.9-test`；不注入时显示 `core.Version` 的 `0.1.0`。 |
+| CHANGELOG 版本段落提取（`release.yml` 的 awk 逻辑） | 通过：`0.1.0` 段落提取非空（15 行）；不存在的版本提取为空。 |
+| GitHub Release 流水线整体 | **未运行**：尚未推送 `v*` tag。 |
 | `scripts/smoke.mjs` | 25 项检查通过。 |
 | `scripts/ui-smoke.mjs` | 管理台 7 个页面、令牌 URL 清理、刷新保持认证、390px 窄屏、错误令牌、表单创建/编辑/删除均通过。 |
-| 前端输出组件竞态检查（Playwright 路由 mock，13 项） | 通过。 |
-| Go 服务入口测试 | 通过：回环地址判定、令牌/主密钥复用、损坏秘密文件不被覆盖。 |
+| 前端输出组件竞态检查（`scripts/race-check.mjs`，Playwright 路由 mock，13 项） | 通过，13/13。 |
+| Go 服务入口测试 | 通过：回环地址判定、默认数据目录（`os.UserConfigDir` 拼接）、`--data-dir` 覆盖、令牌/主密钥复用、损坏秘密文件不被覆盖。 |
+| 运行时设置（`GET/PUT /api/settings`） | 通过：真实进程端到端部分更新、范围校验 400 `invalid_settings`、审计旧→新、重启后持久化；浏览器表单交互 8/8（渲染、保存、回显、越界拦截、恢复默认）。 |
 | 真实 Linux OpenSSH 端到端 | **未运行**：本机 Docker 引擎不可达。 |
 | `go test -race` | **未运行**：环境无 cgo/gcc。 |
 
@@ -60,13 +64,25 @@
 
 ### 前端输出组件竞态检查
 
-使用 Playwright 路由 mock 的独立检查（13 项），覆盖：
+脚本为 `scripts/race-check.mjs`（挂具源码在 `scripts/race-check/`），用 Playwright 路由 mock 驱动真实的输出组件与凭据对话框，13 项全部通过，不需要后端服务。覆盖：
 
 - 任务快速切换时输出不混合、不出现空白；
 - 任务完成后补读尾部输出；
 - 大输出按分页读到末尾；
 - 下载动作锁定当前任务；
 - 私钥口令的清除语义。
+
+### 运行时设置验证
+
+对独立数据目录的真实进程验证过：
+
+- `GET /api/settings` 返回实时值（默认 10/10/100）与新增 `task_output_limit_mib` 字段；
+- `PUT /api/settings` 部分更新生效并返回完整视图；越界、类型错、空对象均返回 400 `invalid_settings` 且不落库、不写审计；
+- 变更写入审计 `settings.updated`（旧值→新值）；
+- 重启同数据目录后设置保持；
+- Web 设置页表单：保存成功 toast、服务端实时值同步、刷新回显、越界输入前端拦截且不写服务端。
+
+Go 测试另覆盖：settings 表默认行与迁移幂等、`ApplySettings` 后终端上限立即生效（调低后创建被拒）。
 
 ## 可重复执行的命令
 
@@ -110,6 +126,15 @@ node .\scripts\ui-smoke.mjs
 
 默认使用已安装的 Edge；可用 `BROWSER_EXECUTABLE` 指定独立 Chromium，用 `UI_ARTIFACTS` 指定截图目录。`playwright-core` 不是产品运行依赖。
 
+### 前端输出组件竞态检查
+
+```powershell
+$env:PLAYWRIGHT_MODULE = '<playwright-core 的 index.mjs 绝对路径>'
+node .\scripts\race-check.mjs
+```
+
+脚本自己启动挂具服务（默认 `http://127.0.0.1:5199/race-check.html`，可用 `RACE_CHECK_PORT` 改端口），所有 `/api` 请求由 Playwright 路由 mock，所以不需要先启动服务或构建前端。默认使用已安装的 Edge，可用 `BROWSER_EXECUTABLE` 指定独立 Chromium。13 项全通过时输出 `13/13 checks passed` 并以退出码 0 结束，任一失败输出 `FAILURES:` 清单并以退出码 1 结束。
+
 ### 六平台构建
 
 ```powershell
@@ -146,7 +171,10 @@ bash scripts/build.sh --all
 - **真实 OpenSSH 的 PTY 行为未实测**：本地测试使用进程内 SSH 服务器 + Git Bash/系统 Shell；解析器已覆盖 `\r\n` 哨兵形态，但未在真实 Linux sshd 上跑完整端到端。
 - **非本机平台未运行**：其他五个平台只做了交叉编译，未在对应系统上启动或测试。
 - **真实 SSH fixture 未启动**：Docker 不可用导致的覆盖缺口见上节。
-- **容量限制**：任务列表默认最近 500 条；单任务输出上限 100 MiB；没有全局存储配额、自动清理或历史分页。
+- **容量限制**：任务列表默认最近 500 条；单任务输出上限默认 100 MiB（可配置）；没有全局存储配额、自动清理或历史分页。
+- **输出上限的生效语义未做行为级验证**：「只对变更后提交的任务生效」由提交时捕获上限的代码路径保证，未用真实 SSH 生成超限输出实测。
+- **空闲回收时序无自动化测试**：回收器 20 秒扫描、阈值分钟级，无快取注入手段；心跳/输出不计入活动由代码路径与审查保证。
+- **默认数据目录未真机启动验证**：为避免向真实用户配置目录落盘，只用单测断言路径拼接与 `--data-dir` 覆盖；实际启动均显式指定临时目录。
 - **UI 自动化依赖外部浏览器**：`playwright-core` 与 Edge/Chromium 不随产品分发，未安装时无法执行 UI 冒烟。
 - **前端 13 项竞态检查不在 Go 测试内**：它依赖独立的 Playwright 路由 mock 检查，未随 CI 默认执行。
 

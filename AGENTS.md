@@ -9,9 +9,9 @@
 
 - 形态：单个跨平台 Go 二进制（Windows / Linux / macOS），内嵌中文 Web 管理台，运行时**无需** Go、Node.js 或系统 OpenSSH。
 - 接入：Web 管理台（人类）+ MCP（Agent），共用同一服务内核。
-- 核心能力：密码/私钥认证、凭据独立复用、每主机最多 10 个有状态终端、异步命令任务、增量输出、完整审计、主机指纹确认、审批扩展点。
+- 核心能力：密码/私钥认证、凭据独立复用、每主机默认最多 10 个有状态终端（可配置）、异步命令任务、增量输出、完整审计、主机指纹确认、审批扩展点。
 - 当前版本：`0.1.0`。模块名 `agent-ssh-proxy`，入口 `cmd/agent-ssh-proxy/`。
-- 默认监听 `127.0.0.1:8080`，数据目录 `./data`。
+- 默认监听 `127.0.0.1:8080`；数据目录为系统标准配置目录下的 `agent-ssh-proxy`（Go `os.UserConfigDir`），可用 `--data-dir` 覆盖，见 [docs/deployment.md](docs/deployment.md)。
 
 ## docs/ 索引
 
@@ -40,6 +40,8 @@
 
 ### 3. 不保留决策历史（无 ADR）
 禁止 ADR（Architecture Decision Record，架构决策记录）或任何形式的决策/变更历史。文档只描述**当前**状态，永远保持最新；不记录"曾经是什么/为什么改"。验证类文档只写当前验证结论与可重复命令，不写变更日志。
+
+例外：仓库根目录 [CHANGELOG.md](CHANGELOG.md) 是发版说明（Release notes）来源，按版本记录面向用户的变更摘要，不属于上述 `docs/` 决策/变更历史禁令范围；发版流程见 [docs/deployment.md](docs/deployment.md)。
 
 ### 4. 中文优先
 文档使用简体中文。专业术语或翻译有歧义处可保留原文，但须在原文就近补充说明，格式示例：

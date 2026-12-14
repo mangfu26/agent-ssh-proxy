@@ -40,7 +40,8 @@ Authorization: Bearer <服务访问令牌>
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/healthz` | 公开健康检查。 |
-| GET | `/api/settings` | 只读运行配置。 |
+| GET | `/api/settings` | 读取运行时设置。 |
+| PUT | `/api/settings` | 更新运行时设置。 |
 | GET | `/api/audit` | 审计事件列表，可筛选。 |
 | GET / POST | `/api/hosts` | 列出 / 创建主机。 |
 | PUT / DELETE | `/api/hosts/{id}` | 更新 / 删除主机。 |
@@ -73,15 +74,35 @@ Authorization: Bearer <服务访问令牌>
 ```json
 {
   "listen": "127.0.0.1:8080",
-  "data_dir": "./data",
+  "data_dir": "C:\\Users\\me\\AppData\\Roaming\\agent-ssh-proxy",
   "max_terminals_per_host": 10,
   "version": "0.1.0",
   "mcp_endpoint": "/mcp",
-  "idle_timeout_minutes": 30
+  "idle_timeout_minutes": 10,
+  "task_output_limit_mib": 100
 }
 ```
 
-设置来自启动参数和固定配置，只读，不通过 API 修改。
+- `listen`、`data_dir`、`version`、`mcp_endpoint` 来自启动参数与固定配置；`idle_timeout_minutes`、`max_terminals_per_host`、`task_output_limit_mib` 持久化在 SQLite 设置表中，数值都是实时值。
+- `listen` 与 `data_dir` 只能通过命令行控制；`PUT /api/settings` 不接受这两个字段。
+- 各平台数据目录默认值见 [deployment.md](deployment.md)。
+
+`PUT /api/settings`：部分更新运行时设置。
+
+```json
+{
+  "idle_timeout_minutes": 30,
+  "max_terminals_per_host": 4,
+  "task_output_limit_mib": 256
+}
+```
+
+- 只修改请求中出现的字段，缺省字段保持原值；请求中没有任何可修改字段时返回 `400 invalid_settings`。
+- 范围：`idle_timeout_minutes` 1–10080、`max_terminals_per_host` 1–100、`task_output_limit_mib` 1–1024。越界或类型错误返回 `400 invalid_settings`。
+- 成功返回 `200` 和更新后的设置视图，字段与 `GET /api/settings` 一致。
+- 成功变更写审计事件 `settings.updated`，消息包含各字段的旧值与新值。
+- `idle_timeout_minutes` 与 `max_terminals_per_host` 立即生效；`task_output_limit_mib` 只对变更后提交的任务生效，变更前已提交的任务保持提交时的上限。
+- 该请求与其它配置写操作一样需要 Bearer 令牌，并受同源检查约束；MCP 不提供修改设置的工具。
 
 ## 主机
 
@@ -150,7 +171,7 @@ Authorization: Bearer <服务访问令牌>
 
 删除：被 Profile 引用时返回 `409 credential_in_use`；成功返回 `204`。
 
-支持的私钥格式由 SSH 库决定；无法解析时返回 `400 invalid_private_key`。
+支持的私钥格式由 SSH 库决定。凭据创建与更新只校验私钥字段非空，不解析内容；私钥在测试连接或打开终端时解析，解析失败返回 `400 invalid_private_key`。
 
 ## 连接身份（Profile）
 
@@ -212,7 +233,7 @@ Authorization: Bearer <服务访问令牌>
 
 - `profile_id` 必填；`title` 省略时使用 Profile 名称。
 - 创建是同步的：完成 SSH 握手、PTY 与启动帧后才返回 `201` 和 Terminal 对象；SSH 连接或启动失败返回对应的 `502` 错误，不会留下终端记录。
-- 同一主机最多 10 个活动终端，超出返回 `409 too_many_terminals`。
+- 同一主机同时允许的活动终端数由设置 `max_terminals_per_host` 决定（默认 10），超出返回 `409 too_many_terminals`。
 
 Terminal 对象：
 
@@ -257,7 +278,7 @@ GET /api/tasks?host_id=<id>&terminal_id=<id>&status=<status>&limit=500
 }
 ```
 
-- `terminal_id`、`command` 必填；`command` 不能为空白。
+- `terminal_id`、`command` 必填；`command` 不能为空白。`command` 缺失或为空白返回 `400 invalid_command`，`terminal_id` 缺失返回 `400 invalid_task`。
 - HTTP 请求省略 `actor_id` 时记为 `web`；MCP 省略时记为 `api`。两者都只是来源标记。
 - 新任务返回 `201`；`request_id` 命中已有任务且负载一致时返回 `200`（重放）。
 - 同一终端正在运行任务时返回 `409 terminal_busy`；终端存在但不可接受命令时返回 `409 terminal_not_ready` 或 `409 terminal_not_connected`。
@@ -304,7 +325,7 @@ Task 对象：
 GET /api/tasks/{id}/output?offset=0&limit=65536
 ```
 
-- `offset` 默认 0，必须非负；`limit` 默认 65536，必须为正，服务端上限 1 MiB。
+- `offset` 默认 0，必须非负，负值返回 `400 invalid_offset`；`limit` 默认 65536，必须为正，服务端上限 1 MiB。
 - `offset` 是**字节**游标，不是字符数；继续读取时使用响应中的 `next_offset`。
 - 响应：
 
@@ -354,10 +375,11 @@ AuditEntry：
 | 400 | `invalid_json` | 请求体缺失、超过 1 MiB、不是单个 JSON 文档。 |
 | 400 | `invalid_host` / `invalid_port` | 主机字段缺失、地址为空、端口越界；Profile 引用不存在的主机。 |
 | 400 | `invalid_credential` / `invalid_credential_type` | 凭据名称或秘密缺失、类型非法、修改类型未提交新秘密；Profile 引用不存在的凭据。 |
-| 400 | `invalid_profile` / `invalid_terminal` / `invalid_task` | 必填字段缺失。 |
-| 400 | `invalid_command` | 命令为空白。 |
+| 400 | `invalid_profile` / `invalid_terminal` / `invalid_task` | Profile 必填字段缺失，或创建终端时引用的 Profile 不存在；`invalid_terminal` 对应 `profile_id` 缺失；`invalid_task` 对应 `terminal_id` 缺失。 |
+| 400 | `invalid_command` | 命令缺失或为空白（REST 与 MCP 一致）。 |
 | 400 | `invalid_limit` / `invalid_offset` | 分页参数非法。 |
-| 400 | `invalid_private_key` | 私钥无法解析。 |
+| 400 | `invalid_settings` | 设置字段类型错误或越界，或未提供任何可修改的设置字段。 |
+| 400 | `invalid_private_key` | 私钥无法解析（发生在测试连接或打开终端时）。 |
 | 400 | `missing_credential_secret` | 凭据没有可用的密码或私钥。 |
 | 401 | `unauthorized` | 缺少或错误的 Bearer 令牌。 |
 | 403 | `origin_forbidden` | 跨源、`null` 或非法 Origin。 |
@@ -366,7 +388,7 @@ AuditEntry：
 | 409 | `host_in_use` | 主机仍有活动终端（删除，或修改地址/端口）。 |
 | 409 | `profile_in_use` | Profile 仍有活动终端（删除，或修改主机/用户名/凭据）。 |
 | 409 | `credential_in_use` | 凭据仍被 Profile 引用。 |
-| 409 | `too_many_terminals` | 主机活动终端达到 10 个。 |
+| 409 | `too_many_terminals` | 主机活动终端达到设置的活动终端上限（默认 10 个）。 |
 | 409 | `terminal_busy` | 终端已有运行中的任务。 |
 | 409 | `terminal_not_ready` | 终端状态不允许接受任务。 |
 | 409 | `terminal_not_connected` | 终端已不在线，或命令无法写入。 |
@@ -412,7 +434,7 @@ MCP 行为与 REST 的对应关系：
 
 - `terminals_open` 同样要求主机指纹已固定，否则以 `host_key_untrusted`/`host_key_changed` 失败；MCP 没有确认指纹的工具。
 - `commands_run` 提交后立即返回，通常状态为 `running`；一个终端同时只能有一个任务，忙时返回 `terminal_busy`。
-- `commands_output` 的 `offset`/`limit` 语义与 REST 相同（默认 65536，最大 1 MiB）。
+- `commands_output` 使用与 REST 相同的字节游标、默认 65536 字节与 1 MiB 上限，但不做 REST 这样的参数校验：负 `offset` 按 0 处理，`limit <= 0` 使用默认值。
 - `commands_interrupt` 只发送 Ctrl-C，不直接产生 `cancelled`；真实退出由 Shell 报告。
 - `commands_status` 读取数据库中的任务；`output_truncated` 字段同样适用。
 

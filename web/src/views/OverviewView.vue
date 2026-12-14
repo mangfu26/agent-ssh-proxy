@@ -121,7 +121,7 @@ async function load(silent = false) {
   loadError.value = ''
   const results = await Promise.allSettled([
     api.listHosts(),
-    api.listTerminals(true),
+    api.listTerminals(),
     api.listTasks(),
     api.listCredentials(),
   ])

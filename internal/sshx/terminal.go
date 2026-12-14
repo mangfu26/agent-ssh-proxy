@@ -362,7 +362,6 @@ func (t *Terminal) pump(r io.Reader) {
 			if len(events) > 0 {
 				t.handleEvents(events)
 			}
-			t.touch()
 		}
 		if err != nil {
 			msg := "ssh connection lost before the task completed: " + err.Error()
@@ -446,7 +445,7 @@ func (t *Terminal) finishCurrent(status string, exit *int, errMsg, taskID string
 	if ex.truncated {
 		_ = t.mgr.store.MarkTaskTruncated(ctx, ex.id)
 		t.mgr.audit("task.output_truncated", "system", t.hostID, t.id, ex.id,
-			fmt.Sprintf("task output exceeded the %d byte limit and was truncated", t.mgr.outputLimit))
+			fmt.Sprintf("task output exceeded the %d byte limit and was truncated", ex.limit))
 	}
 	if err := t.mgr.store.FinishTask(ctx, ex.id, status, exit, errMsg); err != nil {
 		slog.Error("finish task", "task", ex.id, "error", err)
@@ -554,7 +553,6 @@ func (t *Terminal) startKeepalive() {
 					_ = t.client.Close()
 					return
 				}
-				t.touch()
 			}
 		}
 	}()
@@ -570,6 +568,10 @@ func (t *Terminal) write(b []byte) error {
 	return err
 }
 
+// touch records operator activity. Only control operations (creating a
+// terminal, submitting a task, interrupting a task) refresh it: output and
+// keepalives say nothing about whether anyone still uses the terminal, and the
+// idle reaper must be able to close a healthy but unused connection.
 func (t *Terminal) touch() {
 	t.mu.Lock()
 	t.lastActivity = time.Now()

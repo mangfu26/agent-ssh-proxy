@@ -43,6 +43,7 @@ MCP 端点挂在 HTTP 层之下，复用同一套 Bearer 令牌与同源检查�
 | **Terminal** | `id`、`host_id`、`profile_id`、`title`、`status`、`created_at`、`last_activity`、`current_task_id`、`last_error` | 对应一条持续存在的 SSH Shell；数据库记录会被内存中的实时状态覆盖（`ListTerminals`/`GetTerminal`）。 |
 | **Task** | `id`、`terminal_id`、`host_id`、`command`、`purpose`、`actor_id`、`agent_id`、`status`、`exit_code`、`created_at`、`started_at`、`finished_at`、`error`、`output_truncated` | 一次异步命令；`request_id`、`payload_hash`、`output_path` 仅在内部使用（JSON 中隐藏）。 |
 | **AuditEntry** | `id`、`type`、`actor_id`、`host_id`、`terminal_id`、`task_id`、`message`、`created_at` | 配置、连接、任务生命周期等事件；只追加，不记录凭据正文。 |
+| **Settings** | `idle_timeout_minutes`、`max_terminals_per_host`、`task_output_limit_mib` | 单行运行时设置，默认 10、10、100；通过 `PUT /api/settings` 修改，契约见 [api.md](api.md)。 |
 
 关系：Host 1—N Profile；Credential 1—N Profile；Host 和 Profile 各自 1—N Terminal；Terminal 1—N Task；AuditEntry 通过可空外键引用 host/terminal/task。
 
@@ -59,10 +60,10 @@ MCP 端点挂在 HTTP 层之下，复用同一套 Bearer 令牌与同源检查�
 
 - 每个 Terminal 独立建立一条 SSH 连接，申请 **远端** PTY（pseudo-terminal，伪终端），启动一条持续存在的远端 Shell。本机不需要 PTY，也不依赖系统 OpenSSH。
 - 同一终端内顺序执行任务，工作目录、导出的环境变量和 Shell 函数在任务之间保留；不同终端之间互不共享 Shell 状态。
-- 每主机同时最多 10 个活动终端；计数以 Manager 内存中的活动终端为准。
+- 每主机同时允许的活动终端数默认 10，可在设置中调整；计数以 Manager 内存中的活动终端为准。
 - 终端状态：`starting`（连接与启动握手）、`idle`（可接受任务）、`running`（有任务）、`disconnected`（连接丢失）、`closed`（已关闭）。
 - 断线或服务重启不会恢复原 Shell：重启时残留终端被标记为 `disconnected`，未完成任务被标记为 `unknown`。
-- 心跳每 30 秒发送一次 `keepalive@openssh.com`；空闲回收器每 20 秒扫描一次，关闭空闲超过 30 分钟的终端。
+- 心跳每 30 秒发送一次 `keepalive@openssh.com`；空闲回收器每 20 秒扫描一次，关闭空闲超过空闲阈值的终端（默认 10 分钟，可在设置中调整）。终端活动时间由控制操作（创建终端、提交任务、中断任务）与任务完成刷新，心跳与远端输出都不计入。
 - 终端创建是同步的：只有完成 SSH 握手、PTY 和启动帧确认后才会持久化并返回；连接失败不会留下终端记录。
 
 完整帧格式、启动握手和任务完成判定见 [protocol.md](protocol.md)。
@@ -73,7 +74,7 @@ MCP 端点挂在 HTTP 层之下，复用同一套 Bearer 令牌与同源检查�
 - 同一终端同时只允许一个任务，忙时返回 `terminal_busy`；不同终端可以并行。
 - 任务完成依赖远端 Shell 打印的结束标记与退出码，而不是 HTTP 超时或提示符。无法确认完成的任务记为 `unknown`，不得当作成功。
 - `request_id` 提供幂等：相同 `request_id` 且请求负载哈希一致时返回原任务（HTTP 200），负载不同则 `request_conflict`。
-- 输出写入数据目录下的单任务文件，默认上限 100 MiB；达到上限后继续排空远端输出但丢弃后续字节，并置 `output_truncated`。
+- 输出写入数据目录下的单任务文件，单任务上限默认 100 MiB，可在设置中调整；达到上限后继续排空远端输出但丢弃后续字节，并置 `output_truncated`。
 - 中断任务只向远端 PTY 写入 Ctrl-C（`0x03`），不伪造 `cancelled`；真实结果由 Shell 的结束标记决定。
 
 任务状态、输出游标和 unknown 判定见 [protocol.md](protocol.md)；HTTP 形状见 [api.md](api.md)。
@@ -106,9 +107,11 @@ Evaluate(ctx, PolicyRequest) (PolicyDecision, reason string, err error)
 
 ## 数据与持久化
 
-- SQLite 保存主机、凭据密文、Profile、终端、任务和审计索引；连接数固定为 1，启用 WAL（Write-Ahead Logging，预写式日志）。
+- SQLite 保存主机、凭据密文、Profile、终端、任务、审计索引和运行时设置（单行 `settings` 表）；连接数固定为 1，启用 WAL（Write-Ahead Logging，预写式日志）。
+- 运行时设置包含空闲超时、每主机活动终端上限和单任务输出上限，默认分别为 10 分钟、10 个和 100 MiB。空闲超时与终端上限修改后立即生效；单任务输出上限对修改后提交的任务生效，已提交的任务保持提交时的上限。
+- 数据目录默认是系统标准配置目录下的 `agent-ssh-proxy`（Go `os.UserConfigDir`），以 `0700` 创建，可用 `--data-dir` 覆盖；分平台路径见 [deployment.md](deployment.md)。
 - 凭据秘密使用 AES-256-GCM 加密后存入数据库；主密钥位于数据目录的 `master.key`。
-- 任务原始输出位于数据目录的 `output/<task-id>.log`，任务行保存路径。
+- 任务原始输出位于数据目录的 `output/<task-id>.log`，任务行在创建时即记录该路径，`rejected`、`awaiting_approval` 和失败的任务同样如此；输出文件只在策略允许执行时创建，未执行的任务没有输出文件。
 - 任务与输出目前没有自动清理或全局配额；删除配置不会删除历史任务、输出和审计。
 
 数据目录、备份与迁移要求见 [deployment.md](deployment.md)。

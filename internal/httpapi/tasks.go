@@ -53,7 +53,7 @@ func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.TrimSpace(in.Command) == "" {
-		writeErr(w, http.StatusBadRequest, "invalid_task", "command is required")
+		writeErr(w, http.StatusBadRequest, "invalid_command", "command must not be empty")
 		return
 	}
 	if in.ActorID == "" {

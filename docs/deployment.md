@@ -1,6 +1,6 @@
 # 构建、部署与数据目录
 
-> 本文档覆盖构建脚本、平台产物、启动参数、数据目录文件、备份迁移和远程部署拓扑。阅读时机：打包、上线、迁移、配置远程访问或恢复数据前。安全权衡见 [security.md](security.md)。
+> 本文档覆盖构建脚本、平台产物、发版流程、启动参数、数据目录文件、备份迁移和远程部署拓扑。阅读时机：打包、发版、上线、迁移、配置远程访问或恢复数据前。安全权衡见 [security.md](security.md)。
 
 ## 构建
 
@@ -44,11 +44,23 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -SkipFrontend
 bash scripts/build.sh --skip-frontend
 ```
 
+指定版本号（写入启动横幅与 `/healthz`，发版流水线使用）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -AllPlatforms -SkipFrontend -Version 0.1.0
+```
+
+```bash
+bash scripts/build.sh --all --skip-frontend --version 0.1.0
+```
+
+不传 `-Version` / `--version` 时，构建直接使用 `internal/core/types.go` 中的 `core.Version`；传入时在 ldflags `-s -w` 之后追加 `-X agent-ssh-proxy/internal/core.Version=<版本>` 覆盖该值。`core.Version` 必须保持为包级 `var`（linker 的 `-X` 只作用于变量）。
+
 脚本默认先执行 `npm ci` 与 `npm run build`（后者包含 `vue-tsc --noEmit` 类型检查和 Vite 构建），产物写入 `internal/web/dist`，随后由 `go:embed` 打进二进制。Go 构建参数为 `-trimpath -ldflags "-s -w"`，输出到 `dist/<平台>-<架构>/`。
 
 ### 产物
 
-**命名契约**：所有平台的二进制文件名固定为 `agent-ssh-proxy`（Windows 为 `agent-ssh-proxy.exe`），不带平台、架构或版本号后缀；平台信息只体现在 `dist/` 下的子目录名中。构建脚本以常量定义该文件名，CI 会校验产物文件名，防止命名被意外改动。
+**命名契约**：所有平台的二进制文件名固定为 `agent-ssh-proxy`（Windows 为 `agent-ssh-proxy.exe`），不带平台、架构或版本号后缀；平台信息只体现在 `dist/` 下的子目录名中。构建脚本以常量定义该文件名，tag 发版流水线会校验产物文件名，防止命名被意外改动。普通推送与 PR 只跑检查，不产出构建产物；六平台产物与命名校验只在发版流水线执行。
 
 | 目标 | 产物路径 |
 |---|---|
@@ -61,20 +73,55 @@ bash scripts/build.sh --skip-frontend
 
 不带 `--all`/`-AllPlatforms` 时只构建当前主机平台。产物是单个可执行文件，Web 管理台已内嵌。
 
+## 发版流程
+
+发版由 [.github/workflows/release.yml](../.github/workflows/release.yml) 驱动，只响应 `v*` tag 推送；普通分支推送与 PR 只运行检查（见 [development.md](development.md) 的 CI 章节），不产出构建产物。
+
+1. **bump 版本并写发版说明**：把 `internal/core/types.go` 的 `core.Version` 改成新版本（不带 `v` 前缀），并在 [CHANGELOG.md](../CHANGELOG.md) 增加 `## [<版本>] - <日期>` 段落。
+2. **合入 main**：把上述改动提交并合入 `main`。
+3. **打 tag 并推送**：tag 名为 `v<版本>`（如 `v0.2.0`），指向 `main` 上包含该版本改动的提交：
+
+   ```bash
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
+
+4. **CI 校验**（任一失败都不会创建 Release）：
+   - tag 指向的提交必须在 `main` 上（`git merge-base --is-ancestor HEAD origin/main`）；
+   - tag 版本必须形如 `X.Y.Z` 或 `X.Y.Z-<后缀>`；
+   - tag 版本必须与 `core.Version` 完全一致，否则提示先 bump 再打 tag；
+   - `CHANGELOG.md` 必须存在以 `## [<版本>]` 开头的段落，并把它提取为 Release 正文。
+5. **构建与测试**：安装 Go（版本取自 `go.mod`）与 Node.js 24，执行 `npm ci`、`npm run build`、`go test ./...`、`go vet ./...`，再用 `bash scripts/build.sh --skip-frontend --version <版本>` 交叉编译六平台（版本经 ldflags 注入）。产物文件名校验与本地构建一致：只能是 `agent-ssh-proxy` 或 `agent-ssh-proxy.exe`。
+6. **打包与发布**：把 `dist/<平台>-<架构>/` 逐平台压缩为 `agent-ssh-proxy-<平台>-<架构>.zip`（zip 内保留 `<平台>-<架构>/agent-ssh-proxy[.exe]` 目录结构），然后用 `gh release create` 创建 tag 对应的 GitHub Release：标题为 tag 名，正文为 changelog 段落，附件为六个 zip。
+
+版本号含 `-` 后缀（如 `v0.2.0-rc.1`）时发布为 prerelease（GitHub 标记为预发布，不会成为 `latest`）；否则为正式发布。
+
+**命名例外**：Release 附件 `agent-ssh-proxy-<平台>-<架构>.zip` 是唯一允许文件名携带平台/架构信息的地方，因为附件必须可区分平台。构建产物与其它打包文件仍遵循上面的命名契约，不带平台或版本后缀。
+
 ## 启动参数
 
 | 参数 | 默认值 | 说明 |
 |---|---|---|
 | `--listen` | `127.0.0.1:8080` | HTTP 监听地址（REST、MCP、Web 共用）。 |
-| `--data-dir` | `./data` | 数据目录，保存数据库、令牌、主密钥和任务输出。 |
+| `--data-dir` | 系统标准配置目录下的 `agent-ssh-proxy` | 数据目录，保存数据库、令牌、主密钥和任务输出；显式传入时以该路径为准。 |
 | `--allow-remote` | `false` | 允许监听非回环地址。 |
 
 Go 的 `flag` 包同时接受单横线和双横线写法（`-listen` 与 `--listen` 等价）。
 
+省略 `--data-dir` 时使用 Go `os.UserConfigDir` 返回的系统标准配置目录：
+
+| 平台 | 默认数据目录 |
+|---|---|
+| Windows | `%AppData%\agent-ssh-proxy` |
+| Linux | `~/.config/agent-ssh-proxy`（遵循 `XDG_CONFIG_HOME`） |
+| macOS | `~/Library/Application Support/agent-ssh-proxy` |
+
+首次启动自动创建该目录；目录已存在时直接使用。需要把数据放在其它位置（例如部署到 `/var/lib/agent-ssh-proxy` 或沿用已有的 `./data`）时，显式传入 `--data-dir`，或把整个目录迁移到新位置。
+
 启动时会：
 
 1. 校验 `--listen`；主机不是 `127.0.0.1`、`::1`、`localhost` 等回环地址且未传 `--allow-remote` 时拒绝启动。
-2. 以 `0700` 创建数据目录。
+2. 创建数据目录（已存在则直接使用），权限 `0700`（POSIX 语义；Windows 上见 [security.md](security.md)）。
 3. 加载或创建 `api_token` 与 `master.key`。
 4. 打开 SQLite 并执行幂等迁移；把残留的活动终端标为 `disconnected`，未完成任务标为 `unknown`。
 5. 启动终端管理器与 HTTP 服务，打印版本、监听地址、管理台链接（含 `#token=`）、MCP 地址和数据目录。
@@ -94,7 +141,7 @@ chmod +x ./dist/linux-amd64/agent-ssh-proxy
 ## 数据目录
 
 ```text
-data/
+agent-ssh-proxy/             # 默认数据目录，或 --data-dir 指定的目录
 ├─ api_token                 # 64 个十六进制字符的访问令牌，0600
 ├─ master.key                # 32 字节主密钥的十六进制文本，0600
 ├─ agent-ssh-proxy.db        # SQLite 主库
@@ -104,10 +151,11 @@ data/
    └─ <task-id>.log          # 单任务原始输出，0600
 ```
 
-- 没有额外的配置文件；运行参数只来自命令行。
+- 数据目录位置由 `--data-dir` 决定；省略时使用上文的分平台默认路径。备份、迁移后让 `--data-dir` 指向恢复出来的目录即可。
+- 没有额外的配置文件；运行参数只来自命令行，运行时设置保存在数据库中。
 - `api_token` 与 `master.key` 首次启动自动生成，绝不静默覆盖损坏文件。
 - 数据库已存在但 `master.key` 缺失时，服务拒绝启动。
-- 任务输出与审计不会自动清理；单任务输出上限 100 MiB，任务列表默认只返回最近 500 条。
+- 任务输出与审计不会自动清理；单任务输出上限默认 100 MiB，可在设置中调整；任务列表默认只返回最近 500 条。
 
 ### 备份
 
@@ -121,7 +169,7 @@ data/
 
 ### 升级
 
-替换可执行文件并保留原数据目录即可。启动时数据库迁移只创建缺失的表和索引，不会删除已有数据。升级前仍建议完整备份。
+替换可执行文件并保留原数据目录即可。默认数据目录位置不随升级改变，继续使用原有 `--data-dir`（或保持默认路径）就能读到旧数据。启动时数据库迁移只创建缺失的表和索引，不会删除已有数据。升级前仍建议完整备份。
 
 ## 运行时依赖
 
@@ -207,7 +255,7 @@ WantedBy=multi-user.target
 3. 添加主机（地址、端口）。
 4. 为主机添加连接身份（用户名、凭据）。
 5. 测试连接，核对并确认服务器指纹。
-6. 打开终端提交命令，或从「设置与接入」复制 MCP 配置。
+6. 打开终端提交命令，或从「设置与接入」复制 MCP 配置、调整空闲超时、终端上限与单任务输出上限。
 7. 在任务与审计页面查看结果和记录。
 
 MCP 客户端配置示例：

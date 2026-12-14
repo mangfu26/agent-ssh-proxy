@@ -99,6 +99,66 @@ func TestSetTerminalIdleIfTaskDoesNotClobberNewerTask(t *testing.T) {
 	}
 }
 
+func TestSettingsDefaultsRoundTripAndMigrationIdempotency(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.db")
+	ctx := context.Background()
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defaults, err := st.GetSettings(ctx)
+	if err != nil {
+		t.Fatalf("get default settings: %v", err)
+	}
+	want := core.RuntimeSettings{IdleTimeoutMinutes: 10, MaxTerminalsPerHost: 10, TaskOutputLimitMiB: 100}
+	if defaults != want {
+		t.Fatalf("default settings = %+v, want %+v", defaults, want)
+	}
+
+	updated := core.RuntimeSettings{IdleTimeoutMinutes: 60, MaxTerminalsPerHost: 3, TaskOutputLimitMiB: 512}
+	if err := st.UpdateSettings(ctx, updated); err != nil {
+		t.Fatalf("update settings: %v", err)
+	}
+	got, err := st.GetSettings(ctx)
+	if err != nil {
+		t.Fatalf("get updated settings: %v", err)
+	}
+	if got != updated {
+		t.Fatalf("updated settings = %+v, want %+v", got, updated)
+	}
+
+	// Re-running the migration must not reset the tuned row.
+	if err := st.migrate(); err != nil {
+		t.Fatalf("second migrate: %v", err)
+	}
+	got, err = st.GetSettings(ctx)
+	if err != nil {
+		t.Fatalf("get settings after migrate: %v", err)
+	}
+	if got != updated {
+		t.Fatalf("settings after second migrate = %+v, want %+v", got, updated)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("close store: %v", err)
+	}
+
+	// Reopening the database keeps the persisted values.
+	st2, err := Open(path)
+	if err != nil {
+		t.Fatalf("reopen store: %v", err)
+	}
+	defer st2.Close()
+	got, err = st2.GetSettings(ctx)
+	if err != nil {
+		t.Fatalf("get settings after reopen: %v", err)
+	}
+	if got != updated {
+		t.Fatalf("settings after reopen = %+v, want %+v", got, updated)
+	}
+}
+
 func TestCreateTerminalIfAttachedRejectsDeletedConfiguration(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()

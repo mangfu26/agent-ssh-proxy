@@ -11,8 +11,8 @@ export interface Host {
 export interface HostInput {
   name: string
   address: string
-  port: number
-  notes: string
+  port?: number
+  notes?: string
 }
 
 export type CredentialType = 'password' | 'private_key'
@@ -47,7 +47,7 @@ export interface ProfileInput {
   host_id: string
   username: string
   credential_id: string
-  init_script: string
+  init_script?: string
 }
 
 export type TerminalStatus = 'starting' | 'idle' | 'running' | 'disconnected' | 'closed'
@@ -98,9 +98,9 @@ export interface TaskInput {
   terminal_id: string
   command: string
   purpose?: string
-  actor_id: string
-  agent_id: string
-  request_id: string
+  actor_id?: string
+  agent_id?: string
+  request_id?: string
 }
 
 export interface AuditEntry {
@@ -121,6 +121,13 @@ export interface Settings {
   version: string
   mcp_endpoint: string
   idle_timeout_minutes: number
+  task_output_limit_mib: number
+}
+
+export interface SettingsInput {
+  idle_timeout_minutes?: number
+  max_terminals_per_host?: number
+  task_output_limit_mib?: number
 }
 
 export interface Health {

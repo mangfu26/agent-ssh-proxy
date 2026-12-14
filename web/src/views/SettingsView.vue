@@ -14,10 +14,11 @@ import {
   Network,
   PlugZap,
   RefreshCw,
+  Save,
   Server,
   Settings2,
   ShieldCheck,
-  TerminalSquare,
+  SlidersHorizontal,
   TriangleAlert,
 } from 'lucide-vue-next'
 import PageHeader from '../components/PageHeader.vue'
@@ -25,7 +26,7 @@ import ErrorNote from '../components/ErrorNote.vue'
 import LoadingBlock from '../components/LoadingBlock.vue'
 import CopyButton from '../components/CopyButton.vue'
 import { api } from '../api/endpoints'
-import type { Settings } from '../api/types'
+import type { Settings, SettingsInput } from '../api/types'
 import { getToken } from '../api/client'
 import { forgetToken } from '../lib/auth'
 import { checkHealth, health, healthCheckedAt, healthError } from '../lib/health'
@@ -106,21 +107,115 @@ const readOnlyFields = computed(() => {
     { label: '监听地址', key: 'listen', value: value?.listen ?? '—', icon: Network },
     { label: '数据目录', key: 'data_dir', value: value?.data_dir ?? '—', icon: Database },
     { label: 'MCP 端点', key: 'mcp_endpoint', value: value?.mcp_endpoint ?? '—', icon: PlugZap },
-    {
-      label: '终端空闲超时',
-      key: 'idle_timeout_minutes',
-      value: value ? `${value.idle_timeout_minutes} 分钟` : '—',
-      icon: Clock3,
-    },
-    {
-      label: '每主机终端上限',
-      key: 'max_terminals_per_host',
-      value: value ? String(value.max_terminals_per_host) : '—',
-      icon: TerminalSquare,
-    },
     { label: '服务版本', key: 'version', value: value?.version ?? '—', icon: Server },
   ]
 })
+
+type RuntimeSettingsKey = 'idle_timeout_minutes' | 'max_terminals_per_host' | 'task_output_limit_mib'
+
+interface RuntimeField {
+  key: RuntimeSettingsKey
+  label: string
+  min: number
+  max: number
+  unit: string
+  hint: string
+}
+
+const runtimeFields: RuntimeField[] = [
+  {
+    key: 'idle_timeout_minutes',
+    label: '空闲回收超时',
+    min: 1,
+    max: 10080,
+    unit: '分钟',
+    hint: '终端空闲超过该时长后可能被回收。范围 1–10080 分钟。',
+  },
+  {
+    key: 'max_terminals_per_host',
+    label: '每主机终端上限',
+    min: 1,
+    max: 100,
+    unit: '个',
+    hint: '单台主机同时存在的终端数量上限。范围 1–100。',
+  },
+  {
+    key: 'task_output_limit_mib',
+    label: '单任务输出上限',
+    min: 1,
+    max: 1024,
+    unit: 'MiB',
+    hint: '超出后只保留尾部输出并标记截断。范围 1–1024 MiB。',
+  },
+]
+
+const runtimeForm = ref<Record<RuntimeSettingsKey, string>>({
+  idle_timeout_minutes: '',
+  max_terminals_per_host: '',
+  task_output_limit_mib: '',
+})
+const runtimeErrors = ref<Partial<Record<RuntimeSettingsKey, string>>>({})
+const runtimeSaveError = ref('')
+const settingsSaving = ref(false)
+
+function syncRuntimeForm(value: Settings) {
+  runtimeForm.value = {
+    idle_timeout_minutes: String(value.idle_timeout_minutes),
+    max_terminals_per_host: String(value.max_terminals_per_host),
+    task_output_limit_mib: String(value.task_output_limit_mib),
+  }
+  runtimeErrors.value = {}
+  runtimeSaveError.value = ''
+}
+
+const runtimeDirty = computed(() => {
+  const current = settings.value
+  if (!current) return false
+  return runtimeFields.some(
+    (field) => runtimeForm.value[field.key].trim() !== String(current[field.key]),
+  )
+})
+
+async function saveRuntimeSettings() {
+  const current = settings.value
+  if (settingsSaving.value || !current) return
+  const errors: Partial<Record<RuntimeSettingsKey, string>> = {}
+  const patch: SettingsInput = {}
+  for (const field of runtimeFields) {
+    const raw = runtimeForm.value[field.key].trim()
+    if (!raw) {
+      errors[field.key] = `请填写${field.label}。`
+      continue
+    }
+    const parsed = Number(raw)
+    if (!Number.isInteger(parsed) || parsed < field.min || parsed > field.max) {
+      errors[field.key] = `${field.label}必须是 ${field.min}–${field.max} 之间的整数。`
+      continue
+    }
+    if (parsed !== current[field.key]) patch[field.key] = parsed
+  }
+  runtimeErrors.value = errors
+  runtimeSaveError.value = ''
+  if (Object.keys(errors).length > 0) {
+    toast.warning('运行时设置未保存', '请先修正标红的输入值。')
+    return
+  }
+  if (Object.keys(patch).length === 0) {
+    toast.info('没有需要保存的修改', '运行时设置与当前服务端一致。')
+    return
+  }
+  settingsSaving.value = true
+  try {
+    const updated = await api.updateSettings(patch)
+    settings.value = updated
+    syncRuntimeForm(updated)
+    toast.success('运行时设置已保存', '空闲超时与终端上限立即生效；输出上限对之后提交的任务生效。')
+  } catch (err) {
+    runtimeSaveError.value = errorMessage(err)
+  } finally {
+    settingsSaving.value = false
+  }
+}
 
 async function load(silent = false) {
   if (refreshing.value) return
@@ -129,6 +224,7 @@ async function load(silent = false) {
   loadError.value = ''
   try {
     settings.value = await api.settings()
+    syncRuntimeForm(settings.value)
   } catch (err) {
     loadError.value = errorMessage(err)
   } finally {
@@ -167,7 +263,7 @@ onMounted(async () => {
     <PageHeader
       eyebrow="Configuration"
       title="设置与接入"
-      description="服务端真实设置只读展示，以及 MCP 客户端接入所需的信息。"
+      description="查看服务端设置、调整运行时参数，并获取 MCP 客户端接入所需的信息。"
     >
       <template #actions>
         <button type="button" class="btn btn-ghost btn-sm" :disabled="refreshing" @click="refreshAll">
@@ -220,7 +316,7 @@ onMounted(async () => {
           <div class="panel-header">
             <div>
               <h2 class="panel-title"><Settings2 :size="15" /> 服务设置</h2>
-              <p class="panel-sub">由启动配置决定，界面不提供写入接口。</p>
+              <p class="panel-sub">监听地址、数据目录与版本由启动配置决定，界面不能修改。</p>
             </div>
             <span class="badge"><ShieldCheck :size="10" /> 只读</span>
           </div>
@@ -235,6 +331,57 @@ onMounted(async () => {
             </div>
           </div>
         </div>
+      </section>
+
+      <section class="card runtime-card">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title"><SlidersHorizontal :size="15" /> 运行时设置</h2>
+            <p class="panel-sub">这三个参数可在界面调整，保存后立即写回服务端。</p>
+          </div>
+          <span class="badge accent">可保存</span>
+        </div>
+
+        <form class="runtime-body" @submit.prevent="saveRuntimeSettings">
+          <div class="runtime-grid">
+            <label v-for="field in runtimeFields" :key="field.key" class="field">
+              <span class="field-label">{{ field.label }}</span>
+              <span class="input-row">
+                <input
+                  v-model="runtimeForm[field.key]"
+                  class="input mono"
+                  type="text"
+                  inputmode="numeric"
+                  :aria-label="field.label"
+                />
+                <span class="runtime-unit">{{ field.unit }}</span>
+              </span>
+              <span class="field-hint">{{ field.hint }}</span>
+              <span v-if="runtimeErrors[field.key]" class="field-error" role="alert">
+                {{ runtimeErrors[field.key] }}
+              </span>
+            </label>
+          </div>
+
+          <ErrorNote
+            v-if="runtimeSaveError"
+            :message="runtimeSaveError"
+            detail="服务端拒绝了本次修改，请按提示调整后重试；当前输入已保留。"
+          />
+
+          <p class="runtime-note">
+            <Info :size="12" />
+            空闲超时与终端上限立即生效，输出上限对之后提交的任务生效。
+          </p>
+
+          <div class="runtime-actions">
+            <button type="submit" class="btn btn-primary btn-sm" :disabled="settingsSaving || !runtimeDirty">
+              <Loader2 v-if="settingsSaving" :size="13" class="spin" />
+              <Save v-else :size="13" />
+              {{ settingsSaving ? '保存中…' : '保存修改' }}
+            </button>
+          </div>
+        </form>
       </section>
 
       <section class="card mcp-card">
@@ -338,7 +485,8 @@ onMounted(async () => {
                 <strong>空闲与容量</strong>
                 <p>
                   终端空闲 {{ settings.idle_timeout_minutes }} 分钟后可能被回收；每主机最多
-                  {{ settings.max_terminals_per_host }} 个终端。达到上限时服务端会拒绝创建。
+                  {{ settings.max_terminals_per_host }} 个终端，达到上限时服务端会拒绝创建。单任务输出上限为
+                  {{ settings.task_output_limit_mib }} MiB，超出部分只保留尾部并标记截断。
                 </p>
               </div>
             </li>
@@ -361,8 +509,8 @@ onMounted(async () => {
             </li>
           </ul>
           <div class="startup-foot">
-            <AlertTriangle :size="12" />
-            本页不提供“保存”按钮：设置没有写入接口，展示值即为服务端真实配置。
+            <TriangleAlert :size="12" />
+            本页只有「运行时设置」可以保存；监听地址与数据目录由启动配置决定，修改需调整部署配置并重启服务。
           </div>
         </section>
 
@@ -533,6 +681,50 @@ onMounted(async () => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.runtime-card {
+  margin-bottom: 14px;
+}
+.runtime-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 17px;
+}
+.runtime-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.runtime-unit {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--faint);
+}
+.runtime-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--faint);
+}
+.runtime-note svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--accent);
+}
+.runtime-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+@media (max-width: 860px) {
+  .runtime-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .mcp-card {
