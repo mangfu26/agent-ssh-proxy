@@ -1,7 +1,7 @@
 ---
 description: 主 Agent（大脑）：项目规划、全局把控、与用户直接对接，将具体实施委派给 executor 执行
 mode: primary
-model: opencode-go/qwen4-max
+model: opencode-go/deepseek-v4.1-flash
 color: "#5b8cff"
 permissions:
   - action: subagent
