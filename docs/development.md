@@ -23,6 +23,7 @@ scripts/                 构建脚本与四个冒烟脚本
 tests/ssh/               真实 SSH 端到端测试用 OpenSSH 容器 fixture
 docs/                    本套设计与契约文档
 .github/workflows/       三平台检查（前端构建、测试、vet）与 tag 驱动的 Release 发版流水线
+.opencode/、opencode.json  OpenCode Agent 配置：lead/executor 角色定义与模型设置，不含敏感信息
 ```
 
 技术栈：Go 1.27.1、标准库 `net/http`、`golang.org/x/crypto/ssh`、`golang.org/x/sys`（Windows 注册表）、`modernc.org/sqlite`（纯 Go）、`modelcontextprotocol/go-sdk`；前端 Vue 3.5、TypeScript 5.8（`strict`）、Vite 6、lucide 图标。前端不使用第三方 CDN，也不把测试框架打进产品依赖。
@@ -181,6 +182,7 @@ SSH_TEST_USER、SSH_TEST_PASSWORD、SSH_TEST_KEY_FILE
 | `scripts/build.*`、`web/vite.config.ts`、`internal/web/assets.go`：构建流程、平台、嵌入、版本注入 | [deployment.md](deployment.md)、[development.md](development.md) |
 | `CHANGELOG.md`：发版说明段落 | [deployment.md](deployment.md) |
 | `.gitattributes`、`.gitignore`：换行符与忽略规则 | [development.md](development.md) |
+| `.opencode/`、`opencode.json`：Agent 角色与模型配置 | [development.md](development.md) |
 | `scripts/smoke.mjs`、`ui-smoke.mjs`、`race-check.mjs`、`ssh-smoke.mjs`、`tests/ssh/`、`.github/workflows/` | [verification.md](verification.md)、[development.md](development.md) |
 | 新增/调整文档文件或索引 | [AGENTS.md](../AGENTS.md)、[README.md](../README.md) |
 
