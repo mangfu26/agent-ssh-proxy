@@ -20,8 +20,8 @@
 | 六平台交叉编译（windows/linux/darwin × amd64/arm64） | 全部成功，产物为 `dist/<平台>-<架构>/agent-ssh-proxy[.exe]`。 |
 | 产物命名校验（release 流水线步骤的本地等价逻辑） | 通过：正确命名接受；平台后缀、版本号后缀、空产物均拒绝。该步骤只在 tag 发版流水线执行，已在 GitHub 实际运行通过。 |
 | 版本注入（`-ldflags -X agent-ssh-proxy/internal/core.Version=...`） | 通过：注入构建的启动横幅显示 `9.9.9-test`；不注入时显示 `core.Version` 的 `0.2.0`。 |
-| CHANGELOG 版本段落提取（`release.yml` 的 awk 逻辑） | 通过：`0.1.0` 段落提取非空（15 行）；不存在的版本提取为空。 |
-| GitHub Release 流水线整体 | 通过：`v0.1.0` 已在 GitHub 真实发版——tag 在 main 校验、版本一致性校验、CHANGELOG 段落提取、六平台构建（`--all`）、命名校验、逐平台 zip 内容校验、Release 创建全部通过；Release 正文为 CHANGELOG `0.1.0` 段落，附件为 6 个 `agent-ssh-proxy-<平台>-<架构>.zip`。 |
+| CHANGELOG 版本段落提取（`release.yml` 的 awk 逻辑） | 通过：`0.2.0` 段落提取非空并作为 Release 正文；不存在的版本提取为空。 |
+| GitHub Release 流水线整体 | 通过：`v0.2.0` 已在 GitHub 真实发版（commit `051f5d2`，运行 2m12s 成功）——tag 在 main 校验、版本一致性校验、CHANGELOG 段落提取、六平台构建（`--all`）、命名校验、逐平台 zip 内容校验、Release 创建全部通过；Release 正文为 CHANGELOG `0.2.0` 段落，附件为 6 个 `agent-ssh-proxy-<平台>-<架构>.zip`，标记为 Latest。 |
 | `scripts/smoke.mjs` | 26 项检查通过。 |
 | `scripts/ui-smoke.mjs` | 管理台 7 个页面、令牌 URL 清理、刷新保持认证、390px 窄屏、错误令牌、表单创建/编辑/删除均通过。 |
 | 前端输出组件竞态检查（`scripts/race-check.mjs`，Playwright 路由 mock，13 项） | 通过，13/13。 |
