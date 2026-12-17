@@ -130,6 +130,26 @@ export interface SettingsInput {
   task_output_limit_mib?: number
 }
 
+export type AutostartMechanism =
+  | 'windows-run-key'
+  | 'macos-launch-agent'
+  | 'linux-systemd-user'
+  | 'linux-xdg-autostart'
+
+export interface AutostartStatus {
+  supported: boolean
+  enabled: boolean
+  mechanism: AutostartMechanism | ''
+  command: string
+  current_command: string
+  stale: boolean
+  reason?: string
+}
+
+export interface AutostartInput {
+  enabled: boolean
+}
+
 export interface Health {
   status: string
   version: string

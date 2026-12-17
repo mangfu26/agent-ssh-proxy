@@ -59,6 +59,16 @@
 2. 在同机放置 HTTPS 反向代理，由代理终止 TLS；上游指向 `127.0.0.1`。
 3. 只有在隔离网络且明确接受明文风险时，才直接 `--allow-remote` 监听。
 
+## 自启动安全边界
+
+- 登录自启动是**当前用户级**注册：写入当前用户可写的登录配置（Windows `HKCU` Run 键、`~/Library/LaunchAgents`、`~/.config/systemd/user`、`~/.config/autostart`），登录时以同一用户、同一权限启动，**不提升权限**，也不是系统服务。任何能修改这些用户级位置的本机代码已经拥有同等权限。
+- 注册内容只包含可执行文件绝对路径与显式传入的启动参数；**不包含访问令牌、主密钥、凭据或数据库内容**。令牌与主密钥仍从数据目录读取并受文件权限保护。
+- 若服务以 `--allow-remote` 启动并开启自启动，该参数会被持久化，之后每次登录都会监听非回环地址。开启时审计 `autostart.enabled` 会追加暴露持久化警告；设置页在监听地址非回环时也会显示警告。对外暴露前请先阅读本文件与 [deployment.md](deployment.md) 的远程部署拓扑。
+- 拒绝注册位于系统临时目录的可执行文件（`autostart_transient_executable`），避免 `go run` 等临时路径被写入持久化配置。
+- Windows 使用 Run 键调用 PowerShell 隐藏窗口启动；Run 键加 PowerShell 是常见持久化模式，个别安全软件可能按启发式规则告警或拦截。注册位置仅限当前用户，不需要管理员权限。
+- 读取注册失败不影响服务启动；控制器不可用时接口报告 `supported: false`，`PUT` 返回 `autostart_unsupported`。
+- 持有服务访问令牌的调用方可以开启/关闭自启动（与其它配置写一致，需要令牌与同源检查）。令牌泄露后，攻击者可在运行服务的账户下写入登录自启动；这是单管理员令牌模型的已知后果之一。
+
 ## 主机指纹与 TOFU
 
 主机密钥信任采用 TOFU（Trust On First Use，首次使用即信任）：
@@ -83,7 +93,7 @@
 
 ## 审计与秘密处理
 
-审计记录配置、信任、终端和任务生命周期事件，例如 `host.created`、`credential.updated`、`settings.updated`、`host.trusted`、`terminal.opened`、`terminal.disconnected`、`task.started`、`task.succeeded`、`task.unknown`、`task.output_truncated`。
+审计记录配置、信任、终端和任务生命周期事件，例如 `host.created`、`credential.updated`、`settings.updated`、`autostart.enabled`、`autostart.disabled`、`host.trusted`、`terminal.opened`、`terminal.disconnected`、`task.started`、`task.succeeded`、`task.unknown`、`task.output_truncated`。
 
 - 审计消息不包含密码、私钥或口令；凭据相关事件只记录名称和类型。
 - 任务表保存完整命令文本，审计只记录 `purpose` 和状态/错误摘要；命令本身可能包含业务敏感信息。
@@ -95,7 +105,7 @@
 
 - 所有调用方共享一个令牌，无法区分“谁做了什么”；`actor_id`、`agent_id` 只是请求方自报的来源标记，可被任意伪造。
 - 无法按用户限制可访问的主机、命令或终端；也无法只读授权。
-- 令牌泄露等同于服务完全失守：可读取/替换凭据、修改运行时设置、连接任意已配置主机、执行任意命令。
+- 令牌泄露等同于服务完全失守：可读取/替换凭据、修改运行时设置、开启登录自启动、连接任意已配置主机、执行任意命令。
 - 服务没有内建 TLS、账户锁定、MFA（Multi-Factor Authentication，多因素认证）或审计告警。
 
 如果需要多用户或对外服务，应在服务前增加认证代理/网关，并保持服务本身只监听回环地址；同时把 `actor_id`/`agent_id` 视为不可信标签，而不是授权依据。

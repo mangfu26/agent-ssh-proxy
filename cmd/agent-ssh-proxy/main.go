@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"agent-ssh-proxy/internal/autostart"
 	"agent-ssh-proxy/internal/core"
 	"agent-ssh-proxy/internal/httpapi"
 	"agent-ssh-proxy/internal/mcpserver"
@@ -81,6 +82,18 @@ func run() error {
 		return fmt.Errorf("refusing to listen on non-loopback address %q without --allow-remote", cfg.listen)
 	}
 
+	var autostartCtl autostart.Controller
+	autostartArgs, argErr := explicitAutostartArgs(flag.CommandLine, cfg)
+	if argErr != nil {
+		logger.Warn("autostart unavailable", "error", argErr)
+	} else if exePath, err := currentExecutablePath(); err != nil {
+		logger.Warn("autostart unavailable", "error", err)
+	} else if ctl, err := autostart.New(exePath, autostartArgs); err != nil {
+		logger.Warn("autostart unavailable", "error", err)
+	} else {
+		autostartCtl = ctl
+	}
+
 	if err := os.MkdirAll(cfg.dataDir, 0o700); err != nil {
 		return fmt.Errorf("create data dir: %w", err)
 	}
@@ -139,10 +152,12 @@ func run() error {
 	defer manager.Close()
 
 	api := httpapi.New(st, box, manager, logger, httpapi.Options{
-		Listen:  cfg.listen,
-		DataDir: cfg.dataDir,
-		Token:   token,
-		Version: core.Version,
+		Listen:        cfg.listen,
+		DataDir:       cfg.dataDir,
+		Token:         token,
+		Version:       core.Version,
+		Autostart:     autostartCtl,
+		AutostartArgs: autostartArgs,
 	})
 	api.SetMCPHandler(mcpserver.Handler(st, manager, logger, core.Version))
 
@@ -209,6 +224,48 @@ func consoleBase(addr string) string {
 		host = "localhost"
 	}
 	return net.JoinHostPort(host, port)
+}
+
+// currentExecutablePath returns the absolute path of the running binary with
+// symlinks resolved, as registered for login autostart.
+func currentExecutablePath() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", fmt.Errorf("locate executable: %w", err)
+	}
+	resolved, err := filepath.EvalSymlinks(exe)
+	if err != nil {
+		return "", fmt.Errorf("resolve executable: %w", err)
+	}
+	abs, err := filepath.Abs(resolved)
+	if err != nil {
+		return "", fmt.Errorf("resolve executable path: %w", err)
+	}
+	return abs, nil
+}
+
+// explicitAutostartArgs collects the flags explicitly passed on the command
+// line, in a fixed order (listen, data-dir, allow-remote), for the autostart
+// registration command. Relative data directories are made absolute because
+// the working directory differs at login time.
+func explicitAutostartArgs(fs *flag.FlagSet, cfg *config) ([]string, error) {
+	seen := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) { seen[f.Name] = true })
+	var args []string
+	if seen["listen"] {
+		args = append(args, "--listen", cfg.listen)
+	}
+	if seen["data-dir"] {
+		abs, err := filepath.Abs(cfg.dataDir)
+		if err != nil {
+			return nil, fmt.Errorf("resolve --data-dir: %w", err)
+		}
+		args = append(args, "--data-dir", abs)
+	}
+	if seen["allow-remote"] && cfg.allowRemote {
+		args = append(args, "--allow-remote")
+	}
+	return args, nil
 }
 
 func loadOrCreateToken(path string) (string, error) {

@@ -50,6 +50,56 @@ func TestDataDirFlagDefaultsAndOverride(t *testing.T) {
 	}
 }
 
+func TestExplicitAutostartArgs(t *testing.T) {
+	// No explicit flags registers no arguments.
+	fs := flag.NewFlagSet("defaults", flag.ContinueOnError)
+	cfg := registerFlags(fs, t.TempDir())
+	if err := fs.Parse(nil); err != nil {
+		t.Fatalf("parse defaults: %v", err)
+	}
+	args, err := explicitAutostartArgs(fs, cfg)
+	if err != nil || len(args) != 0 {
+		t.Fatalf("default args = %v, %v; want none", args, err)
+	}
+
+	// Explicit flags are emitted in fixed order, regardless of input order,
+	// and a relative data directory becomes absolute.
+	relDir := filepath.Join("relative", "data-dir")
+	fs = flag.NewFlagSet("explicit", flag.ContinueOnError)
+	cfg = registerFlags(fs, "ignored-default")
+	if err := fs.Parse([]string{"--allow-remote", "--data-dir", relDir, "--listen", "127.0.0.1:19090"}); err != nil {
+		t.Fatalf("parse explicit: %v", err)
+	}
+	args, err = explicitAutostartArgs(fs, cfg)
+	if err != nil {
+		t.Fatalf("explicit args: %v", err)
+	}
+	wantAbs, err := filepath.Abs(relDir)
+	if err != nil {
+		t.Fatalf("abs: %v", err)
+	}
+	want := []string{"--listen", "127.0.0.1:19090", "--data-dir", wantAbs, "--allow-remote"}
+	if len(args) != len(want) {
+		t.Fatalf("explicit args = %v, want %v", args, want)
+	}
+	for i := range want {
+		if args[i] != want[i] {
+			t.Fatalf("explicit args = %v, want %v", args, want)
+		}
+	}
+
+	// An explicit false --allow-remote is not persisted.
+	fs = flag.NewFlagSet("no-remote", flag.ContinueOnError)
+	cfg = registerFlags(fs, "ignored-default")
+	if err := fs.Parse([]string{"--allow-remote=false"}); err != nil {
+		t.Fatalf("parse false: %v", err)
+	}
+	args, err = explicitAutostartArgs(fs, cfg)
+	if err != nil || len(args) != 0 {
+		t.Fatalf("--allow-remote=false args = %v, %v; want none", args, err)
+	}
+}
+
 func TestLoopbackListenClassification(t *testing.T) {
 	tests := map[string]bool{
 		"127.0.0.1": true, "::1": true, "[::1]": true,

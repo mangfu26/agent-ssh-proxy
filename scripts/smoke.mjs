@@ -68,6 +68,14 @@ try {
   check((await request('/api/hosts', { headers: { Origin: 'https://unrelated.invalid' } })).status === 403, 'foreign browser origin rejected')
   const settings = await request('/api/settings')
   check(settings.status === 200 && settings.data.max_terminals_per_host === 10, 'settings report terminal limit')
+  // Read-only: never PUT /api/autostart from the smoke script, so the host's real
+  // login registration is not modified.
+  const autostart = await request('/api/autostart')
+  check(
+    autostart.status === 200 &&
+      ['supported', 'enabled', 'mechanism', 'stale'].every(key => key in autostart.data),
+    'autostart status is readable without changing registration',
+  )
 
   for (const resource of ['hosts', 'credentials', 'profiles', 'terminals', 'tasks', 'audit']) {
     const result = await request(`/api/${resource}`)

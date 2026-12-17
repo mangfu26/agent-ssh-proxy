@@ -10,7 +10,8 @@ Agent SSH Proxy 是一个单二进制服务：同一进程内提供 REST API、�
 浏览器（Vue 管理台） ── REST / 静态资源 ─┐
 Agent（MCP 客户端） ── /mcp ─────────────┴─ internal/httpapi ─┬─ internal/sshx ── SSH ── 远端 PTY / 持续 Shell
                                                               ├─ internal/store ── SQLite
-                                                              └─ internal/secret ── 主密钥加密
+                                                              ├─ internal/secret ── 主密钥加密
+                                                              └─ internal/autostart ── 操作系统登录自启动注册
 ```
 
 MCP 端点挂在 HTTP 层之下，复用同一套 Bearer 令牌与同源检查；MCP 工具直接调用 `sshx.Manager` 和 `store.Store`，不经过 REST 路由。
@@ -19,9 +20,10 @@ MCP 端点挂在 HTTP 层之下，复用同一套 Bearer 令牌与同源检查�
 
 | 模块 | 职责 |
 |---|---|
-| `cmd/agent-ssh-proxy` | 程序装配：解析启动参数、加载或创建访问令牌与主密钥、打开数据库、恢复上次运行状态、构造 `sshx.Manager` 与 `httpapi.Server`、注册 MCP 处理器、监听端口并处理退出信号。 |
+| `cmd/agent-ssh-proxy` | 程序装配：解析启动参数、加载或创建访问令牌与主密钥、打开数据库、恢复上次运行状态、构造 `sshx.Manager`、自启动控制器与 `httpapi.Server`、注册 MCP 处理器、监听端口并处理退出信号。 |
 | `internal/core` | 领域类型与常量：`Host`、`Credential`、`Profile`、`Terminal`、`Task`、`AuditEntry`、`Settings`、`OutputChunk`，终端/任务状态常量，`APIError` 与错误构造函数，版本号与时间格式。该包不进行 I/O。 |
 | `internal/httpapi` | REST 路由、Bearer 鉴权、同源检查、JSON 编解码与错误渲染、嵌入前端静态资源、配置写锁包装。 |
+| `internal/autostart` | 当前用户登录自启动的检查、开启与关闭：按平台读写操作系统注册（Windows Run 键、macOS LaunchAgent、Linux systemd 用户单元或 XDG autostart 桌面项），渲染注册命令并检测 `stale`。不读写数据库，操作系统注册是唯一事实来源。 |
 | `internal/mcpserver` | 基于官方 Go SDK 的 MCP Streamable HTTP 处理器，注册 9 个工具，调用 `store` 与 `sshx.Manager`。 |
 | `internal/sshx` | SSH 连接与鉴权、主机指纹回调、持续 Shell 会话、帧解析、任务执行与状态机、输出文件写入与读取、空闲回收、配置锁。 |
 | `internal/store` | SQLite 持久化（`modernc.org/sqlite`，纯 Go）、表结构与索引、CRUD、任务幂等、重启恢复。 |
@@ -29,9 +31,9 @@ MCP 端点挂在 HTTP 层之下，复用同一套 Bearer 令牌与同源检查�
 | `internal/web` | 通过 `go:embed` 把 `web` 的构建产物嵌入二进制，并提供以 `index.html` 为根的 `fs.FS`。 |
 | `web` | Vue 3 + TypeScript + Vite 源码，构建输出到 `internal/web/dist`。 |
 
-依赖方向自上而下：`httpapi` 与 `mcpserver` 依赖 `sshx`、`store`、`core`；`sshx` 依赖 `store`、`secret`、`core`；`store` 依赖 `core`；`core` 不依赖其他内部包。
+依赖方向自上而下：`httpapi` 与 `mcpserver` 依赖 `sshx`、`store`、`core`；`httpapi` 另依赖 `autostart`；`sshx` 依赖 `store`、`secret`、`core`；`store` 依赖 `core`；`autostart` 与 `core` 是叶子包，不依赖其他内部包（`autostart` 只额外使用标准库与 Windows 注册表所需的 `golang.org/x/sys/windows/registry`）。
 
-启动装配顺序见 `cmd/agent-ssh-proxy/main.go`：校验监听地址 → 创建数据目录 → 加载令牌与主密钥 → 打开数据库并迁移 → 恢复上次终端/任务状态 → 构造 Manager 与 HTTP Server → 监听并打印管理链接。
+启动装配顺序见 `cmd/agent-ssh-proxy/main.go`：校验监听地址 → 构造自启动控制器（可执行文件绝对路径 + 显式传入的启动参数）→ 创建数据目录 → 加载令牌与主密钥 → 打开数据库并迁移 → 恢复上次终端/任务状态 → 构造 Manager 与 HTTP Server → 监听并打印管理链接。自启动控制器构造失败时只记录警告并降级为“不支持自启动”，不阻止服务启动。
 
 ## 实体模型
 
@@ -103,12 +105,14 @@ Evaluate(ctx, PolicyRequest) (PolicyDecision, reason string, err error)
 - `actor_id`、`agent_id` 是任务与审计中的来源标记，不是经过认证的多用户身份；服务不会据此做授权。
 - 当前没有 RBAC（Role-Based Access Control，基于角色的访问控制）、用户账户、配额或按资源授权。
 - 默认只监听回环地址；监听非回环地址必须显式传入 `--allow-remote`。服务本身不终止 TLS。
+- 登录自启动是**当前用户级**边界：注册写入当前用户的登录配置，登录时以同一用户权限启动，不提升权限、不是系统服务；注册内容不含访问令牌或主密钥。
 - 对外暴露时应使用 HTTPS 反向代理或 SSH 隧道，并保护数据目录与主密钥。详见 [security.md](security.md) 与 [deployment.md](deployment.md)。
 
 ## 数据与持久化
 
 - SQLite 保存主机、凭据密文、Profile、终端、任务、审计索引和运行时设置（单行 `settings` 表）；连接数固定为 1，启用 WAL（Write-Ahead Logging，预写式日志）。
 - 运行时设置包含空闲超时、每主机活动终端上限和单任务输出上限，默认分别为 10 分钟、10 个和 100 MiB。空闲超时与终端上限修改后立即生效；单任务输出上限对修改后提交的任务生效，已提交的任务保持提交时的上限。
+- 登录自启动不保存在数据库中：操作系统注册就是唯一事实来源，`GET /api/autostart` 每次直接读取操作系统状态；备份/迁移数据目录不包含自启动注册。
 - 数据目录默认是系统标准配置目录下的 `agent-ssh-proxy`（Go `os.UserConfigDir`），以 `0700` 创建，可用 `--data-dir` 覆盖；分平台路径见 [deployment.md](deployment.md)。
 - 凭据秘密使用 AES-256-GCM 加密后存入数据库；主密钥位于数据目录的 `master.key`。
 - 任务原始输出位于数据目录的 `output/<task-id>.log`，任务行在创建时即记录该路径，`rejected`、`awaiting_approval` 和失败的任务同样如此；输出文件只在策略允许执行时创建，未执行的任务没有输出文件。

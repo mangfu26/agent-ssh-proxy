@@ -13,7 +13,9 @@ import {
   LogOut,
   Network,
   PlugZap,
+  Power,
   RefreshCw,
+  RotateCcw,
   Save,
   Server,
   Settings2,
@@ -26,8 +28,8 @@ import ErrorNote from '../components/ErrorNote.vue'
 import LoadingBlock from '../components/LoadingBlock.vue'
 import CopyButton from '../components/CopyButton.vue'
 import { api } from '../api/endpoints'
-import type { Settings, SettingsInput } from '../api/types'
-import { getToken } from '../api/client'
+import type { AutostartStatus, Settings, SettingsInput } from '../api/types'
+import { ApiError, getToken } from '../api/client'
 import { forgetToken } from '../lib/auth'
 import { checkHealth, health, healthCheckedAt, healthError } from '../lib/health'
 import { confirmAction } from '../lib/dialogs'
@@ -217,16 +219,152 @@ async function saveRuntimeSettings() {
   }
 }
 
+const AUTOSTART_MECHANISM_LABELS: Record<string, string> = {
+  'windows-run-key': 'Windows 登录时自动启动（注册表 Run 键，隐藏窗口）',
+  'macos-launch-agent': 'macOS 登录时自动启动（LaunchAgent）',
+  'linux-systemd-user': 'Linux 登录时自动启动（systemd 用户服务）',
+  'linux-xdg-autostart': 'Linux 桌面登录时自动启动（XDG autostart）',
+}
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost'])
+
+function listenHost(listen: string): string {
+  const value = listen.trim()
+  if (value.startsWith('[')) {
+    const end = value.indexOf(']')
+    return end > 0 ? value.slice(1, end) : ''
+  }
+  const firstColon = value.indexOf(':')
+  const lastColon = value.lastIndexOf(':')
+  if (firstColon === -1) return value
+  if (firstColon !== lastColon) return value
+  return value.slice(0, firstColon)
+}
+
+const autostart = ref<AutostartStatus | null>(null)
+const autostartEnabled = ref(false)
+const autostartSaving = ref(false)
+const autostartLoadError = ref('')
+
+const listenIsLoopback = computed(() => {
+  const current = settings.value
+  if (!current) return true
+  return LOOPBACK_HOSTS.has(listenHost(current.listen).toLowerCase())
+})
+
+const autostartMechanismLabel = computed(() => {
+  const mechanism = autostart.value?.mechanism
+  if (!mechanism) return ''
+  return AUTOSTART_MECHANISM_LABELS[mechanism] ?? mechanism
+})
+
+const autostartCommand = computed(() => {
+  const current = autostart.value
+  if (!current) return ''
+  return current.command || current.current_command || ''
+})
+
+const autostartStateTitle = computed(() => {
+  const current = autostart.value
+  if (!current) return ''
+  if (!current.supported) return '当前环境不支持自启动'
+  return current.enabled ? '已开启自启动' : '未开启自启动'
+})
+
+const autostartBadge = computed(() => {
+  const current = autostart.value
+  if (!current) return { text: '', cls: '' }
+  if (!current.supported) return { text: '不支持', cls: 'warn' }
+  if (current.stale) return { text: '注册已过期', cls: 'warn' }
+  if (current.enabled) return { text: '已开启', cls: 'accent' }
+  return { text: '未开启', cls: '' }
+})
+
+function syncAutostart(value: AutostartStatus | null) {
+  autostart.value = value
+  autostartEnabled.value = value?.enabled ?? false
+}
+
+async function loadAutostart() {
+  autostartLoadError.value = ''
+  try {
+    syncAutostart(await api.autostart())
+  } catch (err) {
+    autostartLoadError.value = errorMessage(err)
+  }
+}
+
+function autostartFailure(err: unknown): { title: string; message: string } {
+  const code = err instanceof ApiError ? err.code : undefined
+  const detail = errorMessage(err)
+  if (code === 'autostart_unsupported') {
+    return { title: '当前环境不支持自启动', message: autostart.value?.reason?.trim() || detail }
+  }
+  if (code === 'autostart_transient_executable') {
+    return {
+      title: '无法开启自启动',
+      message: '当前以 go run 临时二进制运行，请用正式构建的二进制启动后再开启',
+    }
+  }
+  return { title: '自启动操作失败', message: detail }
+}
+
+async function setAutostart(desired: boolean) {
+  if (autostartSaving.value) return
+  autostartSaving.value = true
+  try {
+    const updated = await api.updateAutostart({ enabled: desired })
+    syncAutostart(updated)
+    if (desired) {
+      toast.success('自启动已开启', '下次登录系统时将自动启动本服务。')
+    } else {
+      toast.success('自启动已关闭', '已移除登录自启动注册。')
+    }
+  } catch (err) {
+    const failure = autostartFailure(err)
+    toast.error(failure.title, failure.message)
+    autostartEnabled.value = autostart.value?.enabled ?? false
+    try {
+      syncAutostart(await api.autostart())
+    } catch (refreshErr) {
+      autostartLoadError.value = errorMessage(refreshErr)
+    }
+  } finally {
+    autostartSaving.value = false
+  }
+}
+
+function onAutostartToggle(event: Event) {
+  const target = event.target
+  if (!(target instanceof HTMLInputElement)) return
+  void setAutostart(target.checked)
+}
+
+function repairAutostart() {
+  void setAutostart(true)
+}
+
 async function load(silent = false) {
   if (refreshing.value) return
   refreshing.value = true
   if (!silent) loading.value = true
   loadError.value = ''
+  autostartLoadError.value = ''
   try {
-    settings.value = await api.settings()
-    syncRuntimeForm(settings.value)
-  } catch (err) {
-    loadError.value = errorMessage(err)
+    const [settingsResult, autostartResult] = await Promise.allSettled([
+      api.settings(),
+      api.autostart(),
+    ])
+    if (settingsResult.status === 'fulfilled') {
+      settings.value = settingsResult.value
+      syncRuntimeForm(settingsResult.value)
+    } else {
+      loadError.value = errorMessage(settingsResult.reason)
+    }
+    if (autostartResult.status === 'fulfilled') {
+      syncAutostart(autostartResult.value)
+    } else {
+      autostartLoadError.value = errorMessage(autostartResult.reason)
+    }
   } finally {
     loading.value = false
     refreshing.value = false
@@ -382,6 +520,99 @@ onMounted(async () => {
             </button>
           </div>
         </form>
+      </section>
+
+      <section class="card autostart-card">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title"><Power :size="15" /> 自启动</h2>
+            <p class="panel-sub">控制系统登录时是否自动启动本服务，注册信息由操作系统保存。</p>
+          </div>
+          <span v-if="autostart" class="badge" :class="autostartBadge.cls">{{ autostartBadge.text }}</span>
+        </div>
+
+        <div class="autostart-body">
+          <ErrorNote
+            v-if="autostartLoadError"
+            :message="autostartLoadError"
+            detail="无法读取自启动状态。"
+            retryable
+            @retry="loadAutostart()"
+          />
+
+          <LoadingBlock v-else-if="!autostart" label="正在读取自启动状态…" />
+
+          <template v-else>
+            <div class="autostart-control">
+              <label class="switch" :class="{ disabled: !autostart.supported || autostartSaving }">
+                <input
+                  v-model="autostartEnabled"
+                  class="switch-input"
+                  type="checkbox"
+                  aria-label="开启自启动"
+                  :disabled="!autostart.supported || autostartSaving"
+                  @change="onAutostartToggle"
+                />
+                <span class="switch-track"><span class="switch-thumb" /></span>
+              </label>
+              <div class="autostart-copy">
+                <strong>{{ autostartStateTitle }}</strong>
+                <span v-if="autostart.supported && autostartMechanismLabel">
+                  {{ autostartMechanismLabel }}
+                </span>
+                <span v-else-if="!autostart.supported">
+                  {{ autostart.reason || '未提供不支持原因' }}
+                </span>
+              </div>
+              <Loader2 v-if="autostartSaving" :size="14" class="spin autostart-spin" />
+            </div>
+
+            <div v-if="autostart.stale && autostart.supported" class="notice warn autostart-stale">
+              <TriangleAlert :size="15" />
+              <div class="autostart-stale-body">
+                <strong>自启动注册已过期（二进制位置或启动参数已变化）</strong>
+                <button
+                  type="button"
+                  class="btn btn-sm autostart-fix"
+                  :disabled="autostartSaving"
+                  @click="repairAutostart"
+                >
+                  <RotateCcw :size="13" />
+                  重新开启以修复
+                </button>
+              </div>
+            </div>
+
+            <div v-if="!listenIsLoopback" class="notice warn">
+              <TriangleAlert :size="15" />
+              <div>
+                <p class="autostart-notice-line">当前监听非回环地址，开启自启动会在每次登录时持久化该网络暴露。</p>
+                <p class="autostart-notice-detail">当前监听地址：<code>{{ settings.listen }}</code></p>
+              </div>
+            </div>
+
+            <div v-if="autostart.mechanism === 'linux-systemd-user'" class="notice info">
+              <Info :size="15" />
+              <div>
+                无登录会话的服务器需额外执行 <code>loginctl enable-linger</code>
+                才能开机即启动（可能需管理员权限）
+              </div>
+            </div>
+
+            <div v-if="autostartCommand" class="field">
+              <div class="config-head">
+                <span class="field-label">
+                  {{ autostart.command ? '已注册命令' : '将注册的命令' }}
+                  <span v-if="!autostart.command" class="badge">开启后将注册</span>
+                </span>
+                <CopyButton :text="autostartCommand" label="复制命令" />
+              </div>
+              <div class="code-block autostart-command">
+                <pre>{{ autostartCommand }}</pre>
+              </div>
+            </div>
+          </template>
+        </div>
       </section>
 
       <section class="card mcp-card">
@@ -725,6 +956,136 @@ onMounted(async () => {
   .runtime-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.autostart-card {
+  margin-bottom: 14px;
+}
+.autostart-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 17px;
+}
+.autostart-control {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.autostart-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.autostart-copy strong {
+  font-size: 12.5px;
+  font-weight: 650;
+}
+.autostart-copy span {
+  font-size: 11px;
+  color: var(--faint);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.autostart-spin {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+.switch {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  width: 40px;
+  height: 22px;
+}
+.switch-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  z-index: 1;
+}
+.switch-track {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: rgba(139, 161, 182, 0.14);
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+.switch-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+.switch-input:checked + .switch-track {
+  background: rgba(34, 211, 238, 0.22);
+  border-color: rgba(34, 211, 238, 0.55);
+}
+.switch-input:checked + .switch-track .switch-thumb {
+  transform: translateX(18px);
+  background: var(--accent);
+}
+.switch-input:focus-visible + .switch-track {
+  outline: 2px solid rgba(34, 211, 238, 0.65);
+  outline-offset: 2px;
+}
+.switch-input:disabled {
+  cursor: not-allowed;
+}
+.switch-input:disabled + .switch-track {
+  opacity: 0.45;
+}
+.autostart-stale-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
+}
+.autostart-fix {
+  flex-shrink: 0;
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.4);
+  background: rgba(251, 191, 36, 0.1);
+}
+.autostart-fix:hover:not(:disabled) {
+  color: #fef3c7;
+  background: rgba(251, 191, 36, 0.18);
+  border-color: rgba(251, 191, 36, 0.55);
+}
+.autostart-notice-line {
+  margin: 0;
+  line-height: 1.55;
+}
+.autostart-notice-detail {
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: rgba(253, 230, 138, 0.75);
+}
+.autostart-notice-detail code,
+.autostart-body .notice code {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+.autostart-command {
+  max-height: 140px;
+}
+.autostart-command pre {
+  font-size: 10.5px;
 }
 
 .mcp-card {

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"agent-ssh-proxy/internal/autostart"
 	"agent-ssh-proxy/internal/core"
 	"agent-ssh-proxy/internal/secret"
 	"agent-ssh-proxy/internal/sshx"
@@ -32,18 +33,26 @@ type Options struct {
 	DataDir string
 	Token   string
 	Version string
+	// Autostart is the login autostart controller; nil reports autostart as
+	// unavailable.
+	Autostart autostart.Controller
+	// AutostartArgs are the startup arguments registered for autostart, used
+	// to warn when a remote-exposure flag becomes persistent.
+	AutostartArgs []string
 }
 
 // Server wires the HTTP API to the store and terminal manager.
 type Server struct {
-	store   *store.Store
-	box     *secret.Box
-	manager *sshx.Manager
-	log     *slog.Logger
-	opts    Options
-	assets  fs.FS
-	mux     *http.ServeMux
-	mcp     http.Handler
+	store         *store.Store
+	box           *secret.Box
+	manager       *sshx.Manager
+	log           *slog.Logger
+	opts          Options
+	assets        fs.FS
+	mux           *http.ServeMux
+	mcp           http.Handler
+	autostart     autostart.Controller
+	autostartArgs []string
 }
 
 // New builds the API server and its routes.
@@ -52,13 +61,15 @@ func New(st *store.Store, box *secret.Box, manager *sshx.Manager, log *slog.Logg
 		log = slog.Default()
 	}
 	s := &Server{
-		store:   st,
-		box:     box,
-		manager: manager,
-		log:     log,
-		opts:    opts,
-		assets:  web.Assets(),
-		mux:     http.NewServeMux(),
+		store:         st,
+		box:           box,
+		manager:       manager,
+		log:           log,
+		opts:          opts,
+		assets:        web.Assets(),
+		mux:           http.NewServeMux(),
+		autostart:     opts.Autostart,
+		autostartArgs: append([]string(nil), opts.AutostartArgs...),
 	}
 	s.routes()
 	return s
@@ -103,6 +114,8 @@ func (s *Server) routes() {
 
 	s.mux.Handle("GET /api/settings", s.protect(http.HandlerFunc(s.handleGetSettings)))
 	s.mux.Handle("PUT /api/settings", s.protect(s.configMutation(s.handleUpdateSettings)))
+	s.mux.Handle("GET /api/autostart", s.protect(http.HandlerFunc(s.handleGetAutostart)))
+	s.mux.Handle("PUT /api/autostart", s.protect(s.configMutation(s.handleUpdateAutostart)))
 	s.mux.Handle("GET /api/audit", s.protect(http.HandlerFunc(s.handleAudit)))
 
 	s.mux.Handle("GET /api/hosts", s.protect(http.HandlerFunc(s.handleListHosts)))

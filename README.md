@@ -13,6 +13,7 @@
 - **中文 Web 管理台**：概览、主机、凭据、终端、任务、审计和接入配置。
 - **MCP 接入**：Agent 通过 Streamable HTTP 接入，复用同一执行内核。MCP（Model Context Protocol，模型上下文协议）是 Agent 调用外部工具的通用协议。
 - **审批扩展点**：执行策略接口预留允许、拒绝、等待；默认允许执行。
+- **登录自启动**：可在「设置与接入」一键开启当前用户登录时自动启动（Windows Run 键、macOS LaunchAgent、Linux systemd 用户服务或 XDG autostart），无需管理员权限，详见 [docs/deployment.md](docs/deployment.md)。
 
 ## 下载与启动
 
@@ -167,7 +168,7 @@ Authorization: Bearer <服务访问令牌>
 
 ## 远程访问与长期运行
 
-默认仅监听 `127.0.0.1`，管理台与 MCP 只在本机访问。需要远程访问时，推荐保持回环监听并通过 SSH 本地转发（`ssh -N -L 8080:127.0.0.1:8080 user@server`）访问，或由同机的 HTTPS 反向代理终止 TLS 后转发到 `127.0.0.1:8080`；服务本身不终止 TLS，直接监听非回环地址时必须显式配置 `--allow-remote` 并由 TLS 或可信网络保护。Linux 上可用 systemd 作为系统服务长期运行。SSH 隧道、反向代理配置与 systemd 示例见 [docs/deployment.md](docs/deployment.md)。
+默认仅监听 `127.0.0.1`，管理台与 MCP 只在本机访问。需要远程访问时，推荐保持回环监听并通过 SSH 本地转发（`ssh -N -L 8080:127.0.0.1:8080 user@server`）访问，或由同机的 HTTPS 反向代理终止 TLS 后转发到 `127.0.0.1:8080`；服务本身不终止 TLS，直接监听非回环地址时必须显式配置 `--allow-remote` 并由 TLS 或可信网络保护。Linux 上可用 systemd 作为系统服务长期运行；个人工作站可在设置页开启当前用户登录自启动。SSH 隧道、反向代理配置、自启动与 systemd 示例见 [docs/deployment.md](docs/deployment.md)。
 
 ## 参与开发
 

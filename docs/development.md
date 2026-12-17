@@ -6,6 +6,7 @@
 
 ```text
 cmd/agent-ssh-proxy/     可执行程序入口与启动装配；main_test.go
+internal/autostart/      当前用户登录自启动注册（Windows Run 键、macOS LaunchAgent、Linux systemd 用户单元 / XDG autostart）
 internal/core/           领域类型、状态常量、APIError、版本与时间格式
 internal/httpapi/        REST 路由、鉴权、同源检查、JSON、静态资源、审计
 internal/mcpserver/      MCP Streamable HTTP 服务与 9 个工具
@@ -24,7 +25,7 @@ docs/                    本套设计与契约文档
 .github/workflows/       三平台检查（前端构建、测试、vet）与 tag 驱动的 Release 发版流水线
 ```
 
-技术栈：Go 1.27.1、标准库 `net/http`、`golang.org/x/crypto/ssh`、`modernc.org/sqlite`（纯 Go）、`modelcontextprotocol/go-sdk`；前端 Vue 3.5、TypeScript 5.8（`strict`）、Vite 6、lucide 图标。前端不使用第三方 CDN，也不把测试框架打进产品依赖。
+技术栈：Go 1.27.1、标准库 `net/http`、`golang.org/x/crypto/ssh`、`golang.org/x/sys`（Windows 注册表）、`modernc.org/sqlite`（纯 Go）、`modelcontextprotocol/go-sdk`；前端 Vue 3.5、TypeScript 5.8（`strict`）、Vite 6、lucide 图标。前端不使用第三方 CDN，也不把测试框架打进产品依赖。
 
 ## 本地开发
 
@@ -80,6 +81,8 @@ go vet ./...
 | `internal/sshx/sshtest_test.go` | 进程内最小 SSH 服务器：接受密码、分配 PTY、运行真实 POSIX Shell；`stallSetup` 模拟不响应的服务器。 |
 | `internal/store/store_test.go` | 条件状态更新、删除守卫、历史保留、终端插入竞态、settings 默认行/更新往返/迁移幂等。 |
 | `internal/httpapi/server_test.go` | 公开健康检查、Bearer、秘密不回显、CRUD 形状、空列表、同源、MCP 鉴权、404、请求体、凭据更新语义、设置 GET 实时值/PUT 部分更新与越界拒绝/审计。 |
+| `internal/httpapi/autostart_test.go` | 自启动 GET 形状与无控制器降级、PUT 开启/关闭与审计、`--allow-remote` 审计警告、`enabled` 缺失/`null`/畸形 JSON、错误码映射（`autostart_unsupported`/`autostart_transient_executable`/`autostart_failed`）、失败不写审计、鉴权与同源。 |
+| `internal/autostart/*_test.go` | 平台构建标签分别覆盖：`stale`/命令渲染确定性、临时目录可执行文件拒绝注册、测试注册表键往返（不触碰真实 Run 键）；Linux systemd 用户单元与 XDG 回退渲染与生命周期、双位置检查与关闭清两处、历史 XDG 报告；macOS plist 渲染、解析畸形拒绝、生命周期与畸形 plist 视为未开启。 |
 | `internal/mcpserver/server_test.go` | 工具 schema、结构化输出、空列表、工具错误体。 |
 | `internal/secret/box_test.go` | 加解密往返、篡改/错误密钥拒绝、新 nonce、密钥长度。 |
 | `cmd/agent-ssh-proxy/main_test.go` | 回环判定、默认数据目录拼接与 `--data-dir` 覆盖、令牌/主密钥持久化、损坏秘密不覆盖。 |
@@ -96,7 +99,7 @@ $env:ASP_TOKEN = '<测试服务令牌>'
 node .\scripts\smoke.mjs
 ```
 
-脚本使用 Node 原生 `fetch`，检查静态首页、健康检查、令牌、跨源拒绝、配置 CRUD、凭据不回显、引用约束、审计，以及真实 MCP `initialize`、工具清单和 `hosts_list` 调用；结束时删除自己创建的 Profile、主机和凭据，但保留审计。
+脚本使用 Node 原生 `fetch`，检查静态首页、健康检查、令牌、跨源拒绝、设置与自启动状态（`GET /api/autostart` 只读检查，绝不修改注册）、配置 CRUD、凭据不回显、引用约束、审计，以及真实 MCP `initialize`、工具清单和 `hosts_list` 调用；结束时删除自己创建的 Profile、主机和凭据，但保留审计。
 
 ### UI 冒烟
 
@@ -165,7 +168,8 @@ SSH_TEST_USER、SSH_TEST_PASSWORD、SSH_TEST_KEY_FILE
 
 | 改动位置/内容 | 应同步的文档 |
 |---|---|
-| `cmd/agent-ssh-proxy/main.go`：启动参数、默认值、启动/关闭流程、数据目录文件 | [deployment.md](deployment.md)；令牌/密钥行为同步 [security.md](security.md) |
+| `cmd/agent-ssh-proxy/main.go`：启动参数、默认值、启动/关闭流程、数据目录文件、自启动注册参数收集 | [deployment.md](deployment.md)；令牌/密钥行为同步 [security.md](security.md) |
+| `internal/autostart/*`：自启动机制、注册位置、命令渲染、`stale` 判定、错误语义 | [deployment.md](deployment.md)、[api.md](api.md)、[architecture.md](architecture.md)、[security.md](security.md) |
 | `internal/core/types.go`：实体字段、终端/任务状态、错误类型、版本 | [architecture.md](architecture.md)、[api.md](api.md)、[protocol.md](protocol.md) |
 | `internal/store/store.go`：表结构、索引、删除约束、重启恢复、任务幂等 | [architecture.md](architecture.md)、[protocol.md](protocol.md) |
 | `internal/httpapi/*`：路由、请求/响应、状态码、鉴权、同源、静态资源 | [api.md](api.md)；鉴权/同源/秘密同步 [security.md](security.md) |

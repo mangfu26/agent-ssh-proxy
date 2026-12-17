@@ -1,6 +1,8 @@
 import { buildQuery, request } from './client'
 import type {
   AuditEntry,
+  AutostartInput,
+  AutostartStatus,
   Credential,
   CredentialInput,
   Health,
@@ -27,6 +29,13 @@ export const api = {
   },
   updateSettings(input: SettingsInput): Promise<Settings> {
     return request<Settings>('PUT', '/api/settings', input)
+  },
+
+  autostart(): Promise<AutostartStatus> {
+    return request<AutostartStatus>('GET', '/api/autostart')
+  },
+  updateAutostart(input: AutostartInput): Promise<AutostartStatus> {
+    return request<AutostartStatus>('PUT', '/api/autostart', input)
   },
 
   listHosts(): Promise<Host[]> {

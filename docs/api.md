@@ -2,7 +2,7 @@
 
 > 本文档覆盖 REST 路由、请求/响应形状、错误码、鉴权与同源规则，以及 MCP 工具契约。阅读时机：改动接口、新增 MCP 工具、编写客户端或对接 Agent 前。任务/输出语义见 [protocol.md](protocol.md)。
 
-服务默认地址 `http://127.0.0.1:8080`，版本 `0.1.0`。除 `/healthz` 和 Web 静态资源外，`/api/...` 与 `/mcp` 都需要认证。
+服务默认地址 `http://127.0.0.1:8080`，版本 `0.2.0`。除 `/healthz` 和 Web 静态资源外，`/api/...` 与 `/mcp` 都需要认证。
 
 ## 认证与同源
 
@@ -42,6 +42,8 @@ Authorization: Bearer <服务访问令牌>
 | GET | `/healthz` | 公开健康检查。 |
 | GET | `/api/settings` | 读取运行时设置。 |
 | PUT | `/api/settings` | 更新运行时设置。 |
+| GET | `/api/autostart` | 读取登录自启动注册状态。 |
+| PUT | `/api/autostart` | 开启或关闭登录自启动。 |
 | GET | `/api/audit` | 审计事件列表，可筛选。 |
 | GET / POST | `/api/hosts` | 列出 / 创建主机。 |
 | PUT / DELETE | `/api/hosts/{id}` | 更新 / 删除主机。 |
@@ -64,7 +66,7 @@ Authorization: Bearer <服务访问令牌>
 `GET /healthz`（仅 GET）：
 
 ```json
-{ "status": "ok", "version": "0.1.0" }
+{ "status": "ok", "version": "0.2.0" }
 ```
 
 其他方法返回 `405 method_not_allowed`。
@@ -76,7 +78,7 @@ Authorization: Bearer <服务访问令牌>
   "listen": "127.0.0.1:8080",
   "data_dir": "C:\\Users\\me\\AppData\\Roaming\\agent-ssh-proxy",
   "max_terminals_per_host": 10,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "mcp_endpoint": "/mcp",
   "idle_timeout_minutes": 10,
   "task_output_limit_mib": 100
@@ -103,6 +105,45 @@ Authorization: Bearer <服务访问令牌>
 - 成功变更写审计事件 `settings.updated`，消息包含各字段的旧值与新值。
 - `idle_timeout_minutes` 与 `max_terminals_per_host` 立即生效；`task_output_limit_mib` 只对变更后提交的任务生效，变更前已提交的任务保持提交时的上限。
 - 该请求与其它配置写操作一样需要 Bearer 令牌，并受同源检查约束；MCP 不提供修改设置的工具。
+
+## 自启动
+
+登录自启动由操作系统注册管理，是唯一事实来源，数据库不保存相关字段。各平台机制与注册位置见 [deployment.md](deployment.md)。
+
+`GET /api/autostart` 返回当前状态：
+
+```json
+{
+  "supported": true,
+  "enabled": true,
+  "mechanism": "windows-run-key",
+  "command": "<已注册的命令>",
+  "current_command": "<当前二进制与参数会注册的命令>",
+  "stale": false
+}
+```
+
+- `supported`：当前环境能否注册自启动。控制器不可用（例如无法定位可执行文件）或平台不受支持时为 `false`，此时 `reason` 给出原因，`enabled` 为 `false`；`GET` 仍返回 `200`。
+- `enabled`：是否已存在生效的操作系统注册。
+- `mechanism`：注册机制，取值为 `windows-run-key`、`macos-launch-agent`、`linux-systemd-user`、`linux-xdg-autostart` 之一；`supported` 为 `false` 时为空字符串。
+- `command`：操作系统中的已注册命令（检测位置与格式见 [deployment.md](deployment.md)）；未注册时为空字符串。
+- `current_command`：用当前可执行文件与启动参数渲染出的命令，开启时会写入该值。
+- `stale`：仅在 `enabled` 为 `true` 时可能为 `true`，表示已注册命令与 `current_command` 不一致（例如二进制移动或启动参数变化）。重新开启（`PUT {"enabled":true}`）会覆盖旧注册。
+- 读取注册失败返回 `500 autostart_failed`。
+
+`PUT /api/autostart`：
+
+```json
+{ "enabled": true }
+```
+
+- `enabled` 必填（布尔值）；缺失或为 `null` 返回 `400 invalid_autostart`，类型不是布尔值按 JSON 解析失败返回 `400 invalid_json`。
+- `true` 时写入当前命令；`false` 时删除注册。成功返回 `200` 与更新后的状态对象，字段同 `GET /api/autostart`。
+- 当前环境不支持或控制器不可用：`400 autostart_unsupported`。
+- 当前可执行文件位于系统临时目录（例如 `go run` 产生的临时二进制）：`400 autostart_transient_executable`，不写入任何注册。
+- 其它读写失败：`500 autostart_failed`。
+- 成功变更为 `true` 写审计 `autostart.enabled`，消息包含机制与注册命令；若服务以 `--allow-remote` 启动，追加该参数随注册持久化的警告。成功变更为 `false` 写审计 `autostart.disabled`，消息包含机制。
+- 该请求与其它配置写操作一样需要 Bearer 令牌，并通过同源检查与配置写锁；MCP 不提供自启动工具。
 
 ## 主机
 
@@ -379,6 +420,9 @@ AuditEntry：
 | 400 | `invalid_command` | 命令缺失或为空白（REST 与 MCP 一致）。 |
 | 400 | `invalid_limit` / `invalid_offset` | 分页参数非法。 |
 | 400 | `invalid_settings` | 设置字段类型错误或越界，或未提供任何可修改的设置字段。 |
+| 400 | `invalid_autostart` | `PUT /api/autostart` 缺少 `enabled` 字段或值为 `null`。 |
+| 400 | `autostart_unsupported` | 当前环境或进程不支持登录自启动。 |
+| 400 | `autostart_transient_executable` | 当前可执行文件位于系统临时目录（如 `go run`），拒绝注册。 |
 | 400 | `invalid_private_key` | 私钥无法解析（发生在测试连接或打开终端时）。 |
 | 400 | `missing_credential_secret` | 凭据没有可用的密码或私钥。 |
 | 401 | `unauthorized` | 缺少或错误的 Bearer 令牌。 |
@@ -401,6 +445,7 @@ AuditEntry：
 | 500 | `internal_error` | 未归类的内部错误。 |
 | 500 | `secret_seal_failed` / `secret_decrypt_failed` / `secret_invalid` | 凭据加解密或存储负载异常。 |
 | 500 | `output_file_failed` | 无法创建任务输出文件。 |
+| 500 | `autostart_failed` | 读取或修改操作系统自启动注册失败。 |
 | 502 | `connection_failed` | TCP 连接失败或超时。 |
 | 502 | `ssh_handshake_failed` | SSH 握手失败。 |
 | 502 | `ssh_session_failed` / `pty_failed` / `shell_failed` | 打开 session、PTY 或 Shell 失败。 |
