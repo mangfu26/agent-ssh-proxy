@@ -30,6 +30,7 @@ import { confirmAction } from '../lib/dialogs'
 import { errorMessage, toast } from '../lib/toast'
 import { testProfileInteractive, testResultMessage } from '../lib/trust'
 import { formatDateTime, relativeTime, shortId } from '../lib/format'
+import { useResync, useStreamEvent } from '../lib/realtime'
 
 const route = useRoute()
 const router = useRouter()
@@ -93,23 +94,105 @@ function isOpening(id: string): boolean {
   return opening.value.includes(id)
 }
 
+function byCreatedAsc<T extends { id: string; created_at: string }>(a: T, b: T): number {
+  const diff = new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+  if (diff !== 0) return diff
+  return a.id.localeCompare(b.id)
+}
+
+function upsertHost(host: Host): void {
+  const next = hosts.value.filter((item) => item.id !== host.id)
+  next.push(host)
+  hosts.value = next.sort(byCreatedAsc)
+}
+
+function upsertProfile(profile: Profile): void {
+  const next = profiles.value.filter((item) => item.id !== profile.id)
+  next.push(profile)
+  profiles.value = next.sort(byCreatedAsc)
+}
+
+function upsertCredential(credential: Credential): void {
+  const next = credentials.value.filter((item) => item.id !== credential.id)
+  next.push(credential)
+  credentials.value = next.sort(byCreatedAsc)
+}
+
+let eventEpoch = 0
+let pendingReload = false
+function markEvent(): void {
+  eventEpoch += 1
+}
+
 async function loadAll(silent = false) {
-  if (refreshing.value) return
+  if (refreshing.value) {
+    pendingReload = true
+    return
+  }
   refreshing.value = true
   if (!silent) loading.value = true
   loadError.value = ''
   profilesError.value = ''
+  const epochAtStart = eventEpoch
   const results = await Promise.allSettled([api.listHosts(), api.listProfiles(), api.listCredentials()])
   const [h, p, c] = results
-  if (h.status === 'fulfilled') hosts.value = h.value
+  if (h.status === 'fulfilled') hosts.value = [...h.value].sort(byCreatedAsc)
   else loadError.value = errorMessage(h.reason)
-  if (p.status === 'fulfilled') profiles.value = p.value
+  if (p.status === 'fulfilled') profiles.value = [...p.value].sort(byCreatedAsc)
   else profilesError.value = errorMessage(p.reason)
-  if (c.status === 'fulfilled') credentials.value = c.value
+  if (c.status === 'fulfilled') credentials.value = [...c.value].sort(byCreatedAsc)
   else toast.warning('凭据列表加载失败', errorMessage(c.reason))
   loading.value = false
   refreshing.value = false
+  if (eventEpoch !== epochAtStart) pendingReload = true
+  if (pendingReload) {
+    pendingReload = false
+    void loadAll(true)
+  }
 }
+
+useStreamEvent<Host>(['host.created', 'host.updated'], (host) => {
+  markEvent()
+  upsertHost(host)
+  if (editingHost.value?.id === host.id) editingHost.value = host
+})
+useStreamEvent<{ id: string }>('host.deleted', (payload) => {
+  markEvent()
+  hosts.value = hosts.value.filter((host) => host.id !== payload.id)
+  profiles.value = profiles.value.filter((profile) => profile.host_id !== payload.id)
+  if (editingHost.value?.id === payload.id) {
+    editingHost.value = null
+    hostDialogOpen.value = false
+  }
+  if (profileHost.value?.id === payload.id) {
+    profileHost.value = null
+    editingProfile.value = null
+    profileDialogOpen.value = false
+  }
+})
+useStreamEvent<Profile>(['profile.created', 'profile.updated'], (profile) => {
+  markEvent()
+  upsertProfile(profile)
+})
+useStreamEvent<{ id: string }>('profile.deleted', (payload) => {
+  markEvent()
+  profiles.value = profiles.value.filter((profile) => profile.id !== payload.id)
+  if (editingProfile.value?.id === payload.id) {
+    editingProfile.value = null
+    profileDialogOpen.value = false
+  }
+})
+useStreamEvent<Credential>(['credential.created', 'credential.updated'], (credential) => {
+  markEvent()
+  upsertCredential(credential)
+})
+useStreamEvent<{ id: string }>('credential.deleted', (payload) => {
+  markEvent()
+  credentials.value = credentials.value.filter((credential) => credential.id !== payload.id)
+})
+useResync(() => {
+  void loadAll(true)
+})
 
 function openCreateHost() {
   editingHost.value = null

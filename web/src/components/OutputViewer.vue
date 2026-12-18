@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ArrowDownToLine, Download, Loader2, RefreshCw, ScrollText, Terminal } from 'lucide-vue-next'
 import { api } from '../api/endpoints'
+import type { TaskOutputPayload } from '../api/events'
+import type { Task } from '../api/types'
 import { decodeChunk, sanitizeForDisplay } from '../lib/ansi'
 import { errorMessage, toast } from '../lib/toast'
 import { shortId } from '../lib/format'
-import { usePolling } from '../composables/usePolling'
+import { isTaskActive } from '../lib/status'
+import { useResync, useStreamEvent } from '../lib/realtime'
 
 const props = defineProps<{
   taskId: string | null
@@ -43,6 +46,31 @@ let runningGen = 0
 // final bytes written at task completion are never missed.
 let queued = false
 let queuedPages = 0
+// Self-chained continuation when a bounded drain spent its page budget while
+// the server still reports more bytes. This is a work queue, not periodic
+// polling: it stops as soon as has_more is false or no progress is made.
+let continueTimer: ReturnType<typeof setTimeout> | undefined
+let disposed = false
+
+const utf8Encoder = new TextEncoder()
+const utf8Decoder = new TextDecoder()
+
+// Slice `text` after `bytesToSkip` UTF-8 bytes. Offsets from both REST and
+// task.output events are byte positions, so overlapping chunks are reconciled
+// by bytes rather than JS string indices.
+function sliceUtf8Suffix(text: string, bytesToSkip: number): string {
+  if (bytesToSkip <= 0) return text
+  const encoded = utf8Encoder.encode(text)
+  if (bytesToSkip >= encoded.length) return ''
+  return utf8Decoder.decode(encoded.subarray(bytesToSkip))
+}
+
+function clearContinuation(): void {
+  if (continueTimer !== undefined) {
+    clearTimeout(continueTimer)
+    continueTimer = undefined
+  }
+}
 
 const displayText = computed(() => sanitizeForDisplay(rawText.value))
 const approxSize = computed(() => {
@@ -60,27 +88,49 @@ function trimBuffer() {
   }
 }
 
-async function drainPages(gen: number, taskId: string, maxPages: number) {
+async function drainPages(gen: number, taskId: string, maxPages: number): Promise<boolean> {
+  let progressed = false
   for (let page = 0; page < maxPages; page += 1) {
-    if (gen !== generation) return
-    const chunk = await api.taskOutput(taskId, cursor, CHUNK)
-    if (gen !== generation) return
-    const text = decodeChunk(chunk.data)
-    const next = typeof chunk.next_offset === 'number' ? chunk.next_offset : cursor + text.length
-    const advanced = next > cursor || text.length > 0
+    if (gen !== generation) return progressed
+    const startCursor = cursor
+    const chunk = await api.taskOutput(taskId, startCursor, CHUNK)
+    if (gen !== generation) return progressed
+    const raw = decodeChunk(chunk.data)
+    const next = typeof chunk.next_offset === 'number' ? chunk.next_offset : startCursor + raw.length
+    let text = raw
+    if (cursor > startCursor) {
+      // task.output events advanced the cursor while this REST page was in
+      // flight. Drop the already-delivered prefix (or the whole page) instead
+      // of appending overlapping bytes a second time.
+      text = next <= cursor ? '' : sliceUtf8Suffix(raw, cursor - startCursor)
+    }
     if (text) {
       rawText.value += text
       trimBuffer()
     }
-    cursor = next
+    if (next > cursor) cursor = next
     hasMore.value = Boolean(chunk.has_more)
     loaded.value = true
     error.value = ''
-    if (!chunk.has_more) return
-    if (!advanced) return
+    const advanced = next > startCursor || raw.length > 0
+    if (!advanced) return progressed
+    progressed = true
+    if (!chunk.has_more) return progressed
   }
-  // Page budget spent while the server still reports more data. `hasMore`
-  // stays true and polling picks up from the same cursor.
+  // Page budget spent while the server still reports more data. The caller
+  // schedules a continuation pass from the same cursor.
+  return progressed
+}
+
+function scheduleContinuation(gen: number): void {
+  if (disposed || gen !== generation) return
+  if (continueTimer !== undefined) return
+  continueTimer = setTimeout(() => {
+    continueTimer = undefined
+    if (disposed || gen !== generation) return
+    if (!props.taskId || !hasMore.value) return
+    void drain(gen, props.active ? ACTIVE_PAGES : IDLE_PAGES)
+  }, 0)
 }
 
 /**
@@ -98,8 +148,9 @@ function drain(gen: number, maxPages: number): Promise<void> {
   const taskId = props.taskId
   return (async () => {
     runningGen = gen
+    let progressed = false
     try {
-      await drainPages(gen, taskId, maxPages)
+      progressed = await drainPages(gen, taskId, maxPages)
     } catch (err) {
       if (gen === generation) {
         const message = errorMessage(err)
@@ -114,6 +165,8 @@ function drain(gen: number, maxPages: number): Promise<void> {
           const pages = queuedPages
           queuedPages = 0
           void drain(gen, pages)
+        } else if (progressed && hasMore.value) {
+          scheduleContinuation(gen)
         }
       }
     }
@@ -121,6 +174,7 @@ function drain(gen: number, maxPages: number): Promise<void> {
 }
 
 async function reload() {
+  clearContinuation()
   generation += 1
   const gen = generation
   runningGen = 0
@@ -132,6 +186,10 @@ async function reload() {
   loaded.value = false
   windowed.value = false
   error.value = ''
+  if (!props.taskId) {
+    loading.value = false
+    return
+  }
   loading.value = true
   await drain(gen, RELOAD_PAGES)
   if (gen === generation && autoScroll.value) scrollToBottom()
@@ -183,19 +241,76 @@ watch(displayText, () => {
   if (autoScroll.value) scrollToBottom()
 })
 
-const polling = usePolling(
-  async () => {
-    if (!props.taskId) return
-    // Finished tasks keep draining until the on-disk output is exhausted; the
-    // display buffer stays bounded by MAX_DISPLAY, never memory growth.
-    if (!props.active && loaded.value && !hasMore.value) return
-    if (runningGen === generation) return
-    await drain(generation, props.active ? ACTIVE_PAGES : IDLE_PAGES)
-  },
-  { interval: () => (props.active ? 1400 : 2400) },
-)
+function requestDrain(pages?: number): void {
+  if (!props.taskId) return
+  void drain(generation, pages ?? (props.active ? ACTIVE_PAGES : IDLE_PAGES))
+}
 
-polling.start()
+function applyOutputEvent(payload: TaskOutputPayload): void {
+  if (!props.taskId || !payload || payload.task_id !== props.taskId) return
+  if (
+    typeof payload.offset !== 'number' ||
+    typeof payload.next_offset !== 'number' ||
+    payload.next_offset < payload.offset
+  ) {
+    return
+  }
+  const data = typeof payload.data === 'string' ? payload.data : ''
+  if (payload.offset > cursor) {
+    // Gap: some bytes were missed (or the local cursor lagged). Re-read from
+    // the local byte cursor through REST; the gap event's bytes are on disk.
+    requestDrain()
+    return
+  }
+  if (payload.offset === cursor) {
+    if (data) {
+      rawText.value += data
+      trimBuffer()
+    }
+    cursor = Math.max(cursor, payload.next_offset)
+    loaded.value = true
+    loading.value = false
+    error.value = ''
+    if (hasMore.value && runningGen !== generation) scheduleContinuation(generation)
+    return
+  }
+  if (payload.next_offset <= cursor) return
+  // Event starts before the local cursor but extends past it: append only the
+  // suffix beyond the bytes already shown.
+  const suffix = sliceUtf8Suffix(data, cursor - payload.offset)
+  if (suffix) {
+    rawText.value += suffix
+    trimBuffer()
+  }
+  cursor = payload.next_offset
+  loaded.value = true
+  loading.value = false
+  error.value = ''
+  if (hasMore.value && runningGen !== generation) scheduleContinuation(generation)
+}
+
+useStreamEvent<TaskOutputPayload>('task.output', (payload) => {
+  applyOutputEvent(payload)
+})
+
+useStreamEvent<Task>(['task.created', 'task.updated'], (payload) => {
+  if (!props.taskId || payload.id !== props.taskId) return
+  if (!isTaskActive(payload.status)) {
+    // Terminal task state: guarantee a final REST drain from the local cursor
+    // so bytes emitted without a matching event (or during resync) are read.
+    requestDrain(IDLE_PAGES)
+  }
+})
+
+useResync(() => {
+  if (props.taskId) requestDrain()
+})
+
+onBeforeUnmount(() => {
+  disposed = true
+  clearContinuation()
+  generation += 1
+})
 
 async function download() {
   // Lock the task at the moment the download starts: switching the viewed task

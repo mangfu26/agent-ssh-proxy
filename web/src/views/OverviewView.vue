@@ -26,7 +26,7 @@ import type { Credential, Host, Task, Terminal } from '../api/types'
 import { errorMessage, toast } from '../lib/toast'
 import { isTaskActive } from '../lib/status'
 import { shortId, relativeTime, formatDateTime } from '../lib/format'
-import { usePolling } from '../composables/usePolling'
+import { useResync, useStreamEvent } from '../lib/realtime'
 
 const hosts = ref<Host[]>([])
 const terminals = ref<Terminal[]>([])
@@ -114,11 +114,59 @@ function commandPreview(command: string): string {
   return firstLine.trim()
 }
 
+function byCreatedAsc<T extends { id: string; created_at: string }>(a: T, b: T): number {
+  const diff = new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+  if (diff !== 0) return diff
+  return a.id.localeCompare(b.id)
+}
+
+function sortTasksNewest(list: Task[]): Task[] {
+  return [...list].sort((a, b) => {
+    const diff = new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    if (diff !== 0) return diff
+    return b.id.localeCompare(a.id)
+  })
+}
+
+function upsertHost(host: Host): void {
+  const next = hosts.value.filter((item) => item.id !== host.id)
+  next.push(host)
+  hosts.value = next.sort(byCreatedAsc)
+}
+
+function upsertCredential(credential: Credential): void {
+  const next = credentials.value.filter((item) => item.id !== credential.id)
+  next.push(credential)
+  credentials.value = next.sort(byCreatedAsc)
+}
+
+function upsertTerminal(terminal: Terminal): void {
+  const next = terminals.value.filter((item) => item.id !== terminal.id)
+  next.push(terminal)
+  terminals.value = next.sort(byCreatedAsc)
+}
+
+function upsertTask(task: Task): void {
+  const next = tasks.value.filter((item) => item.id !== task.id)
+  next.push(task)
+  tasks.value = sortTasksNewest(next).slice(0, 500)
+}
+
+let eventEpoch = 0
+let pendingReload = false
+function markEvent(): void {
+  eventEpoch += 1
+}
+
 async function load(silent = false) {
-  if (refreshing.value) return
+  if (refreshing.value) {
+    pendingReload = true
+    return
+  }
   refreshing.value = true
   if (!silent) loading.value = true
   loadError.value = ''
+  const epochAtStart = eventEpoch
   const results = await Promise.allSettled([
     api.listHosts(),
     api.listTerminals(),
@@ -143,13 +191,49 @@ async function load(silent = false) {
   }
   loading.value = false
   refreshing.value = false
+  if (eventEpoch !== epochAtStart) pendingReload = true
+  if (pendingReload) {
+    pendingReload = false
+    void load(true)
+  }
 }
 
-const polling = usePolling(() => load(true), { interval: 20_000 })
+useStreamEvent<Host>(['host.created', 'host.updated'], (host) => {
+  markEvent()
+  upsertHost(host)
+})
+useStreamEvent<{ id: string }>('host.deleted', (payload) => {
+  markEvent()
+  hosts.value = hosts.value.filter((host) => host.id !== payload.id)
+})
+useStreamEvent<Credential>(['credential.created', 'credential.updated'], (credential) => {
+  markEvent()
+  upsertCredential(credential)
+})
+useStreamEvent<{ id: string }>('credential.deleted', (payload) => {
+  markEvent()
+  credentials.value = credentials.value.filter((credential) => credential.id !== payload.id)
+})
+useStreamEvent<Terminal>(['terminal.created', 'terminal.updated'], (terminal) => {
+  markEvent()
+  upsertTerminal(terminal)
+})
+useStreamEvent<{ id: string }>('terminal.deleted', (payload) => {
+  markEvent()
+  terminals.value = terminals.value.map((terminal) =>
+    terminal.id === payload.id ? { ...terminal, status: 'closed' as const } : terminal,
+  )
+})
+useStreamEvent<Task>(['task.created', 'task.updated'], (task) => {
+  markEvent()
+  upsertTask(task)
+})
+useResync(() => {
+  void load(true)
+})
 
 onMounted(async () => {
   await load()
-  polling.start()
 })
 
 const lastUpdatedLabel = computed(() =>

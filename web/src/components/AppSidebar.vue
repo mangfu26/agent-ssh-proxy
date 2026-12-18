@@ -12,7 +12,8 @@ import {
   SquareTerminal,
   X,
 } from 'lucide-vue-next'
-import { health, healthError } from '../lib/health'
+import { health, healthError, serviceOnline, serviceStatusTitle } from '../lib/health'
+import { streamStatus } from '../lib/realtime'
 
 defineProps<{ open: boolean }>()
 defineEmits<{ close: [] }>()
@@ -34,8 +35,19 @@ function isActive(to: string): boolean {
   return route.path === to || route.path.startsWith(`${to}/`)
 }
 
-const online = computed(() => Boolean(health.value) && !healthError.value)
+const online = serviceOnline
+const statusTitle = serviceStatusTitle
 const version = computed(() => health.value?.version ?? '')
+const statusDetail = computed(() => {
+  if (streamStatus.value === 'reconnecting') return '正在自动重连实时事件流…'
+  if (streamStatus.value === 'connecting') return '正在建立实时连接…'
+  if (streamStatus.value === 'offline') return '请登录后连接服务'
+  if (healthError.value) return '健康检查失败'
+  return version.value ? `v${version.value.replace(/^v/, '')}` : '实时事件流已连接'
+})
+const reconnecting = computed(
+  () => streamStatus.value === 'reconnecting' || streamStatus.value === 'connecting',
+)
 </script>
 
 <template>
@@ -72,11 +84,11 @@ const version = computed(() => health.value?.version ?? '')
     </nav>
 
     <div class="sidebar-foot">
-      <div class="side-status" :class="{ offline: !online }">
+      <div class="side-status" :class="{ offline: !online, reconnecting }">
         <span class="dot" />
         <div>
-          <strong>{{ online ? '服务在线' : '连接异常' }}</strong>
-          <span>{{ version ? `v${version.replace(/^v/, '')}` : healthError ? '健康检查失败' : '检测中…' }}</span>
+          <strong>{{ statusTitle }}</strong>
+          <span>{{ statusDetail }}</span>
         </div>
       </div>
       <p class="side-note">所有操作均记录审计日志<br />令牌仅保存在当前标签页</p>
@@ -238,6 +250,10 @@ const version = computed(() => health.value?.version ?? '')
 .side-status.offline .dot {
   background: var(--danger);
   box-shadow: 0 0 0 3px rgba(251, 113, 133, 0.12);
+}
+.side-status.reconnecting .dot {
+  background: var(--warn);
+  box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.14);
 }
 .side-status div {
   display: flex;

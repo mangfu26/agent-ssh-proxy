@@ -58,6 +58,121 @@ async function mcp(body, session) {
   return result
 }
 
+async function openSSE(headers = {}) {
+  const controller = new AbortController()
+  const connectTimer = setTimeout(() => controller.abort(), 10_000)
+  let response
+  try {
+    response = await fetch(`${base}/api/events`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'text/event-stream',
+        ...headers,
+      },
+      signal: controller.signal,
+    })
+  } finally {
+    clearTimeout(connectTimer)
+  }
+  if (response.status !== 200 || !response.body) {
+    const text = await response.text().catch(() => '')
+    controller.abort()
+    throw new Error(`SSE open failed: HTTP ${response.status} ${text}`)
+  }
+
+  const frames = []
+  const waiters = []
+  let buffer = ''
+  let closed = false
+
+  function notify() {
+    for (let i = waiters.length - 1; i >= 0; i -= 1) {
+      const waiter = waiters[i]
+      const found = frames.find((frame) => !frame.consumed && waiter.match(frame))
+      if (found) {
+        found.consumed = true
+        waiters.splice(i, 1)
+        clearTimeout(waiter.timer)
+        waiter.resolve(found)
+      }
+    }
+  }
+
+  function handleBlock(block) {
+    const lines = block.split('\n')
+    let id = null
+    let event = 'message'
+    const dataLines = []
+    for (const rawLine of lines) {
+      const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
+      if (!line || line.startsWith(':')) continue
+      if (line.startsWith('id:')) id = line.slice(3).trim()
+      else if (line.startsWith('event:')) event = line.slice(6).trim()
+      else if (line.startsWith('data:')) {
+        let value = line.slice(5)
+        if (value.startsWith(' ')) value = value.slice(1)
+        dataLines.push(value)
+      }
+    }
+    if (dataLines.length === 0) return
+    const text = dataLines.join('\n')
+    let payload
+    try {
+      payload = JSON.parse(text)
+    } catch {
+      payload = text
+    }
+    frames.push({ id, event, payload, consumed: false })
+    notify()
+  }
+
+  const reading = (async () => {
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        let index
+        while ((index = buffer.indexOf('\n\n')) !== -1) {
+          const block = buffer.slice(0, index)
+          buffer = buffer.slice(index + 2)
+          handleBlock(block)
+        }
+      }
+    } catch {
+      // Stream aborted during cleanup or connection reset; handled by callers.
+    }
+  })()
+
+  function waitFor(match, label, timeoutMs = 5000) {
+    const existing = frames.find((frame) => !frame.consumed && match(frame))
+    if (existing) {
+      existing.consumed = true
+      return Promise.resolve(existing)
+    }
+    return new Promise((resolve, reject) => {
+      const waiter = { match, resolve, reject, timer: undefined }
+      waiter.timer = setTimeout(() => {
+        const index = waiters.indexOf(waiter)
+        if (index >= 0) waiters.splice(index, 1)
+        reject(new Error(`Timed out waiting for SSE ${label}`))
+      }, timeoutMs)
+      waiters.push(waiter)
+    })
+  }
+
+  async function close() {
+    closed = true
+    controller.abort()
+    await reading.catch(() => {})
+  }
+
+  return { response, waitFor, close }
+}
+
 try {
   const health = await request('/healthz', { authenticated: false })
   check(health.status === 200 && health.data.status === 'ok', 'public health endpoint')
@@ -66,6 +181,18 @@ try {
   check((await request('/api/hosts', { authenticated: false })).status === 401, 'API requires token')
   check((await request('/api/hosts', { headers: { Authorization: 'Bearer invalid-token' } })).status === 401, 'invalid token rejected')
   check((await request('/api/hosts', { headers: { Origin: 'https://unrelated.invalid' } })).status === 403, 'foreign browser origin rejected')
+  const unauthEvents = await request('/api/events', { authenticated: false })
+  check(
+    unauthEvents.status === 401 &&
+      String(unauthEvents.headers.get('content-type') || '').startsWith('application/json') &&
+      unauthEvents.data?.code === 'unauthorized',
+    'SSE endpoint rejects missing token with JSON 401',
+  )
+  const badEvents = await request('/api/events', { headers: { Authorization: 'Bearer invalid-token' } })
+  check(
+    badEvents.status === 401 && badEvents.data?.code === 'unauthorized',
+    'SSE endpoint rejects invalid token with JSON 401',
+  )
   const settings = await request('/api/settings')
   check(settings.status === 200 && settings.data.max_terminals_per_host === 10, 'settings report terminal limit')
   // Read-only: never PUT /api/autostart from the smoke script, so the host's real
@@ -83,9 +210,39 @@ try {
   }
 
   const password = `smoke-secret-${randomUUID()}`
-  const credential = await create('credentials', { name: 'Smoke credential', type: 'password', password })
-  check(!JSON.stringify(credential).includes(password) && !('password' in credential), 'credential creation does not disclose secret')
-  const host = await create('hosts', { name: 'Smoke host', address: '127.0.0.1', port: 1, notes: 'Temporary smoke fixture' })
+  const sse = await openSSE()
+  let credential
+  let host
+  try {
+    check(
+      String(sse.response.headers.get('content-type') || '').startsWith('text/event-stream') &&
+        sse.response.headers.get('x-accel-buffering') === 'no',
+      'SSE stream responds with event-stream headers',
+    )
+    credential = await create('credentials', { name: 'Smoke credential', type: 'password', password })
+    check(!JSON.stringify(credential).includes(password) && !('password' in credential), 'credential creation does not disclose secret')
+    const credentialEvent = await sse.waitFor(
+      (frame) => frame.event === 'credential.created' && frame.payload?.id === credential.id,
+      'credential.created',
+    )
+    check(
+      credentialEvent.id !== null && !JSON.stringify(credentialEvent.payload).includes(password),
+      'SSE credential.created does not disclose secret',
+    )
+    host = await create('hosts', { name: 'Smoke host', address: '127.0.0.1', port: 1, notes: 'Temporary smoke fixture' })
+    const hostEvent = await sse.waitFor(
+      (frame) => frame.event === 'host.created' && frame.payload?.id === host.id,
+      'host.created',
+    )
+    check(
+      hostEvent.payload?.address === '127.0.0.1' &&
+        hostEvent.payload?.port === 1 &&
+        hostEvent.payload?.notes === 'Temporary smoke fixture',
+      'SSE host.created carries the Host payload',
+    )
+  } finally {
+    await sse.close()
+  }
   const profile = await create('profiles', {
     name: 'Smoke connection',
     host_id: host.id,
@@ -93,6 +250,39 @@ try {
     credential_id: credential.id,
     init_script: '',
   })
+  const replay = await openSSE({ 'Last-Event-ID': '0' })
+  try {
+    const replayed = await replay.waitFor(
+      (frame) => frame.event === 'host.created' && frame.payload?.id === host.id,
+      'replayed host.created',
+    )
+    check(
+      replayed.id !== null && /^\d+$/.test(String(replayed.id)),
+      'Last-Event-ID replays buffered events with ids',
+    )
+  } finally {
+    await replay.close()
+  }
+  const stale = await openSSE({ 'Last-Event-ID': '999999999999' })
+  try {
+    const resyncEvent = await stale.waitFor((frame) => frame.event === 'resync', 'stale resync')
+    check(
+      resyncEvent.payload?.reason === 'last_event_id_stale' && /^\d+$/.test(String(resyncEvent.id)),
+      'stale Last-Event-ID receives resync with a new cursor',
+    )
+  } finally {
+    await stale.close()
+  }
+  const invalid = await openSSE({ 'Last-Event-ID': 'not-a-number' })
+  try {
+    const resyncEvent = await invalid.waitFor((frame) => frame.event === 'resync', 'invalid resync')
+    check(
+      resyncEvent.payload?.reason === 'invalid_last_event_id',
+      'invalid Last-Event-ID receives resync',
+    )
+  } finally {
+    await invalid.close()
+  }
   const update = await request(`/api/credentials/${credential.id}`, {
     method: 'PUT',
     body: { name: 'Updated credential', type: 'password' },

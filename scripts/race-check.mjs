@@ -1,7 +1,8 @@
 // Optional development check for the output viewer / credential dialog race
 // behaviour. The fixture page in scripts/race-check/ is served by the Vite
-// already installed under web/node_modules and every /api route is mocked, so
-// no backend is required.
+// already installed under web/node_modules; output REST routes are mocked by
+// Playwright and a Vite middleware serves a controllable /api/events SSE
+// stream, so no backend is required.
 // Set PLAYWRIGHT_MODULE to the playwright-core entry file (absolute path) and
 // optionally RACE_CHECK_PORT (default 5199) and BROWSER_EXECUTABLE (default:
 // installed Microsoft Edge).
@@ -66,6 +67,57 @@ function webDependencyEntry(specifier) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+// Minimal SSE fixture for /api/events so the real realtime client and parser
+// run in the browser without a backend. Tests push frames through
+// /race-check/emit; both endpoints are served by the fixture Vite server.
+function raceCheckSsePlugin() {
+  const clients = new Set()
+  let seq = 0
+  return {
+    name: 'race-check-sse',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const url = new URL(req.url || '/', 'http://127.0.0.1')
+        if (url.pathname === '/api/events' && req.method === 'GET') {
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-cache',
+            Connection: 'keep-alive',
+            'X-Accel-Buffering': 'no',
+          })
+          res.write(': connected\n\n')
+          clients.add(res)
+          req.on('close', () => {
+            clients.delete(res)
+          })
+          return
+        }
+        if (url.pathname === '/race-check/emit' && req.method === 'POST') {
+          let body = ''
+          req.on('data', (chunk) => {
+            body += chunk
+          })
+          req.on('end', () => {
+            try {
+              const { event = 'message', data = {} } = JSON.parse(body || '{}')
+              seq += 1
+              const frame = `id: ${seq}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`
+              for (const client of clients) client.write(frame)
+              res.writeHead(200, { 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ ok: true, id: seq, delivered: clients.size }))
+            } catch (err) {
+              res.writeHead(400, { 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ error: String(err) }))
+            }
+          })
+          return
+        }
+        next()
+      })
+    },
+  }
+}
 const results = []
 function check(cond, label, extra = '') {
   results.push({ ok: Boolean(cond), label, extra })
@@ -75,7 +127,7 @@ function check(cond, label, extra = '') {
 const server = await createServer({
   root: fixtureDirectory,
   configFile: false,
-  plugins: [vuePlugin()],
+  plugins: [raceCheckSsePlugin(), vuePlugin()],
   logLevel: 'warn',
   resolve: {
     alias: [
@@ -164,8 +216,9 @@ try {
   }
 
   // -------------------------------------------------------------- Test B
-  // Task finishes while a poll request is already in flight. The final bytes
-  // written after that request must still be drained once.
+  // Task finishes while a fallback REST drain is already in flight (triggered
+  // by a gap in task.output). The final bytes written after that request must
+  // still be drained once when task.updated reports the terminal state.
   {
     const page = await openPage()
     const callsX = []
@@ -191,12 +244,36 @@ try {
       await route.fulfill({ json: { data: '', next_offset: offset, has_more: false } })
     })
     await page.goto(base)
+    await page.waitForFunction(() => window.events.status === 'connected')
     await page.evaluate(() => window.viewer.set('X', true))
-    await page.waitForTimeout(1500) // let the poll request (offset 4) start at ~1400ms
+    await page.waitForTimeout(250)
+    // A gap (offset 6 > local cursor 4) starts a REST drain at offset 4 that
+    // stays in flight for 900ms.
+    await page.evaluate(() =>
+      window.events.emit('task.output', { task_id: 'X', offset: 6, data: 'TAIL', next_offset: 10 }),
+    )
+    await page.waitForTimeout(150)
+    // Task reaches a terminal state while the REST drain is still in flight;
+    // the final catch-up pass must run after the in-flight request resolves.
+    await page.evaluate(() =>
+      window.events.emit('task.updated', {
+        id: 'X',
+        terminal_id: 't1',
+        host_id: 'h1',
+        command: 'x',
+        purpose: '',
+        actor_id: 'web',
+        agent_id: '',
+        status: 'succeeded',
+        output_truncated: false,
+        created_at: new Date().toISOString(),
+      }),
+    )
+    await page.waitForTimeout(200)
     await page.evaluate(() => window.viewer.set('X', false))
     await page.waitForTimeout(1500)
     const snap = await page.evaluate(() => window.viewer.snapshot())
-    check(snap.text === 'basetail', 'B: active->false 时在途请求结束后补最后一次 drain', JSON.stringify({ text: snap.text, callsX }))
+    check(snap.text === 'basetail', 'B: 终态事件在在途请求结束后补读末尾输出', JSON.stringify({ text: snap.text, callsX }))
     check(tailReads >= 2, 'B: 完成态重新读取了末尾', String(tailReads))
     await page.close()
   }
@@ -208,7 +285,9 @@ try {
   {
     const page = await openPage()
     const PAGE = 65536
-    const PAGES = 12
+    // More pages than a single reload budget (48), so the self-chained
+    // continuation (not polling) must finish reading to EOF.
+    const PAGES = 60
     const callsD = []
     await page.route('**/api/tasks/*/output*', async (route) => {
       const { id, offset } = parse(route)
@@ -268,6 +347,56 @@ try {
     const content = fs.readFileSync(path, 'utf8')
     check(download.suggestedFilename() === 'task-E.log', 'D: 下载锁定起始任务文件名', download.suggestedFilename())
     check(content.length === 3000 && !content.includes('F-OUTPUT'), 'D: 中途切换不混入另一任务输出', JSON.stringify({ length: content.length, callsE, callsF }))
+    await page.close()
+  }
+
+  // -------------------------------------------------------------- Test F
+  // task.output deltas append using byte offsets, duplicate batches are
+  // ignored, and overlapping prefixes are trimmed on UTF-8 byte boundaries
+  // without re-reading through REST.
+  {
+    const page = await openPage()
+    const callsG = []
+    await page.route('**/api/tasks/*/output*', async (route) => {
+      const { id, offset } = parse(route)
+      if (id === 'G') {
+        callsG.push(offset)
+        await route.fulfill({ json: { data: '', next_offset: 0, has_more: false } })
+        return
+      }
+      await route.fulfill({ json: { data: '', next_offset: offset, has_more: false } })
+    })
+    await page.goto(base)
+    await page.waitForFunction(() => window.events.status === 'connected')
+    await page.evaluate(() => window.viewer.set('G', false))
+    await page.waitForTimeout(150)
+    await page.evaluate(() =>
+      window.events.emit('task.output', { task_id: 'G', offset: 0, data: '你好', next_offset: 6 }),
+    )
+    await page.waitForTimeout(100)
+    await page.evaluate(() =>
+      window.events.emit('task.output', { task_id: 'G', offset: 0, data: '你好', next_offset: 6 }),
+    )
+    await page.waitForTimeout(100)
+    await page.evaluate(() =>
+      window.events.emit('task.output', { task_id: 'G', offset: 6, data: ' a', next_offset: 8 }),
+    )
+    await page.waitForTimeout(100)
+    await page.evaluate(() =>
+      window.events.emit('task.output', { task_id: 'G', offset: 6, data: ' a你', next_offset: 11 }),
+    )
+    await page.waitForTimeout(150)
+    const snap = await page.evaluate(() => window.viewer.snapshot())
+    check(
+      snap.text === '你好 a你',
+      'F: task.output 按字节游标追加并忽略重复/重叠前缀',
+      JSON.stringify({ text: snap.text, callsG }),
+    )
+    check(
+      callsG.length === 1 && callsG[0] === 0,
+      'F: 连续/重叠 task.output 不触发多余 REST 补读',
+      JSON.stringify(callsG),
+    )
     await page.close()
   }
 

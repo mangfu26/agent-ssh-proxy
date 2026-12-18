@@ -41,7 +41,7 @@ export function loadStoredToken(): string | null {
   return token
 }
 
-function expireSession(): void {
+export function expireSession(): void {
   token = null
   sessionStorage.removeItem(TOKEN_KEY)
   authBus.dispatchEvent(new CustomEvent('expired'))

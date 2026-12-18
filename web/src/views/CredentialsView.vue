@@ -25,6 +25,7 @@ import type { Credential, CredentialInput } from '../api/types'
 import { confirmAction } from '../lib/dialogs'
 import { errorMessage, toast } from '../lib/toast'
 import { formatDateTime, relativeTime, shortId } from '../lib/format'
+import { useResync, useStreamEvent } from '../lib/realtime'
 
 const route = useRoute()
 const router = useRouter()
@@ -53,20 +54,67 @@ const filtered = computed(() => {
 const passwordCount = computed(() => credentials.value.filter((c) => c.type === 'password').length)
 const keyCount = computed(() => credentials.value.filter((c) => c.type === 'private_key').length)
 
+function byCreatedAsc(a: Credential, b: Credential): number {
+  const diff = new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+  if (diff !== 0) return diff
+  return a.id.localeCompare(b.id)
+}
+
+function upsertCredential(credential: Credential): void {
+  const next = credentials.value.filter((item) => item.id !== credential.id)
+  next.push(credential)
+  credentials.value = next.sort(byCreatedAsc)
+}
+
+let eventEpoch = 0
+let pendingReload = false
+function markEvent(): void {
+  eventEpoch += 1
+}
+
 async function load(silent = false) {
-  if (refreshing.value) return
+  if (refreshing.value) {
+    pendingReload = true
+    return
+  }
   refreshing.value = true
   if (!silent) loading.value = true
   loadError.value = ''
+  const epochAtStart = eventEpoch
   try {
-    credentials.value = await api.listCredentials()
+    credentials.value = [...(await api.listCredentials())].sort(byCreatedAsc)
   } catch (err) {
     loadError.value = errorMessage(err)
   } finally {
     loading.value = false
     refreshing.value = false
+    if (eventEpoch !== epochAtStart) pendingReload = true
+    if (pendingReload) {
+      pendingReload = false
+      void load(true)
+    }
   }
 }
+
+useStreamEvent<Credential>(['credential.created', 'credential.updated'], (credential) => {
+  markEvent()
+  upsertCredential(credential)
+  if (editing.value?.id === credential.id && !dialogOpen.value) editing.value = credential
+})
+useStreamEvent<{ id: string }>('credential.deleted', (payload) => {
+  markEvent()
+  credentials.value = credentials.value.filter((credential) => credential.id !== payload.id)
+  if (editing.value?.id === payload.id) {
+    editing.value = null
+    if (dialogOpen.value) {
+      dialogOpen.value = false
+      saveError.value = ''
+    }
+  }
+})
+useResync(() => {
+  void load(true)
+})
 
 function openCreate() {
   editing.value = null

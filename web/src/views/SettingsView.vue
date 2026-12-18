@@ -31,7 +31,15 @@ import { api } from '../api/endpoints'
 import type { AutostartStatus, Settings, SettingsInput } from '../api/types'
 import { ApiError, getToken } from '../api/client'
 import { forgetToken } from '../lib/auth'
-import { checkHealth, health, healthCheckedAt, healthError } from '../lib/health'
+import {
+  checkHealth,
+  health,
+  healthCheckedAt,
+  healthError,
+  serviceOnline,
+  serviceStatusLabel,
+} from '../lib/health'
+import { useResync, useStreamEvent, streamStatus } from '../lib/realtime'
 import { confirmAction } from '../lib/dialogs'
 import { errorMessage, toast } from '../lib/toast'
 
@@ -98,7 +106,21 @@ const loginLink = computed(() => {
   return `${window.location.origin}${window.location.pathname}#token=${encodeURIComponent(token.value)}`
 })
 
-const online = computed(() => Boolean(health.value) && !healthError.value)
+const online = serviceOnline
+const statusLabel = serviceStatusLabel
+const statusPillText = computed(() => {
+  switch (streamStatus.value) {
+    case 'connected':
+      if (healthError.value) return '检查失败'
+      return health.value ? '在线' : '检测中'
+    case 'connecting':
+      return '连接中'
+    case 'reconnecting':
+      return '重连中'
+    default:
+      return '离线'
+  }
+})
 const healthTime = computed(() =>
   healthCheckedAt.value ? healthCheckedAt.value.toLocaleTimeString('zh-CN', { hour12: false }) : '—',
 )
@@ -343,20 +365,30 @@ function repairAutostart() {
   void setAutostart(true)
 }
 
-async function load(silent = false) {
-  if (refreshing.value) return
+let eventEpoch = 0
+let pendingReload = false
+let pendingPreserveDraft = false
+
+async function load(silent = false, preserveDraft = false) {
+  if (refreshing.value) {
+    pendingReload = true
+    if (preserveDraft) pendingPreserveDraft = true
+    return
+  }
   refreshing.value = true
   if (!silent) loading.value = true
   loadError.value = ''
   autostartLoadError.value = ''
+  const epochAtStart = eventEpoch
   try {
     const [settingsResult, autostartResult] = await Promise.allSettled([
       api.settings(),
       api.autostart(),
     ])
     if (settingsResult.status === 'fulfilled') {
+      const wasDirty = runtimeDirty.value
       settings.value = settingsResult.value
-      syncRuntimeForm(settingsResult.value)
+      if (!preserveDraft || !wasDirty) syncRuntimeForm(settingsResult.value)
     } else {
       loadError.value = errorMessage(settingsResult.reason)
     }
@@ -368,8 +400,34 @@ async function load(silent = false) {
   } finally {
     loading.value = false
     refreshing.value = false
+    if (eventEpoch !== epochAtStart) {
+      pendingReload = true
+      if (preserveDraft) pendingPreserveDraft = true
+    }
+    if (pendingReload) {
+      pendingReload = false
+      const preserve = pendingPreserveDraft
+      pendingPreserveDraft = false
+      void load(true, preserve)
+    }
   }
 }
+
+useStreamEvent<Settings>('settings.updated', (payload) => {
+  eventEpoch += 1
+  const wasDirty = runtimeDirty.value
+  settings.value = payload
+  if (!wasDirty) syncRuntimeForm(payload)
+})
+useStreamEvent<AutostartStatus>('autostart.updated', (payload) => {
+  eventEpoch += 1
+  if (!payload || typeof payload.enabled !== 'boolean') return
+  autostartLoadError.value = ''
+  syncAutostart(payload)
+})
+useResync(() => {
+  void load(true, true)
+})
 
 async function refreshAll() {
   await Promise.allSettled([load(true), checkHealth()])
@@ -426,11 +484,11 @@ onMounted(async () => {
             </div>
             <div>
               <h2>服务状态</h2>
-              <p>{{ online ? '健康检查通过' : '健康检查失败' }}</p>
+              <p>{{ online ? '健康检查通过 · 实时事件流已连接' : statusLabel }}</p>
             </div>
             <span class="status-pill" :class="{ offline: !online }">
               <span class="dot" />
-              {{ online ? '在线' : '不可达' }}
+              {{ statusPillText }}
             </span>
           </div>
           <dl class="mini-stats">
@@ -448,6 +506,10 @@ onMounted(async () => {
             </div>
           </dl>
           <p v-if="healthError" class="health-error">{{ healthError }}</p>
+          <p v-if="streamStatus === 'reconnecting'" class="health-error">
+            实时事件流已中断，正在自动重连…
+          </p>
+          <p v-else-if="streamStatus === 'connecting'" class="health-error">正在建立实时事件流连接…</p>
         </div>
 
         <div class="card read-only-card">

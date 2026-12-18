@@ -7,6 +7,7 @@ import (
 
 	"agent-ssh-proxy/internal/autostart"
 	"agent-ssh-proxy/internal/core"
+	"agent-ssh-proxy/internal/events"
 )
 
 type autostartInput struct {
@@ -58,6 +59,7 @@ func (s *Server) handleUpdateAutostart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.publish(events.TypeAutostartUpdated, st)
 	if *in.Enabled {
 		msg := fmt.Sprintf("autostart enabled via %s: %s", st.Mechanism, st.Command)
 		if containsArg(s.autostartArgs, "--allow-remote") {

@@ -19,10 +19,20 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"agent-ssh-proxy/internal/core"
+	"agent-ssh-proxy/internal/events"
 )
 
 // errOutputLimit marks that a task's output file reached its size limit.
 var errOutputLimit = errors.New("task output limit reached")
+
+// task.output events are coalesced: buffered bytes are flushed at most every
+// outputEventInterval (and on task completion), and one event carries at most
+// maxOutputEventBytes raw bytes. Both only affect live event delivery; the
+// output file bytes, size limit and truncation semantics are unchanged.
+const (
+	outputEventInterval = 75 * time.Millisecond
+	maxOutputEventBytes = 32 << 10
+)
 
 // taskExec owns the output file and completion state of one running task.
 type taskExec struct {
@@ -36,14 +46,50 @@ type taskExec struct {
 	closed    bool
 	truncated bool
 	finished  bool
+
+	// emit is the optional task.output event callback. pending holds written
+	// bytes not yet delivered as events; pendingOffset is the file byte offset
+	// of pending[0]. Pending bytes are trimmed to a complete UTF-8 boundary on
+	// non-final flushes, leaving any partial rune for the next flush.
+	emit          func(events.TaskOutputPayload)
+	pending       []byte
+	pendingOffset int64
+	flushStop     chan struct{}
 }
 
-func newTaskExec(id, token string, file *os.File, limit int64) *taskExec {
-	return &taskExec{id: id, token: token, file: file, limit: limit}
+func newTaskExec(id, token string, file *os.File, limit int64, emit func(events.TaskOutputPayload)) *taskExec {
+	e := &taskExec{id: id, token: token, file: file, limit: limit, emit: emit}
+	if emit != nil {
+		e.flushStop = make(chan struct{})
+		go e.flushLoop()
+	}
+	return e
+}
+
+// flushLoop periodically delivers buffered output while a task is running.
+func (e *taskExec) flushLoop() {
+	ticker := time.NewTicker(outputEventInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-e.flushStop:
+			return
+		case <-ticker.C:
+			e.mu.Lock()
+			if e.closed {
+				e.mu.Unlock()
+				return
+			}
+			e.flushOutputLocked(false)
+			e.mu.Unlock()
+		}
+	}
 }
 
 // WriteOutput appends command output, enforcing the size limit. It never
 // blocks the SSH output pump on the size limit: once full, data is dropped.
+// Event delivery only appends to an in-memory buffer (and at most publishes a
+// non-blocking event), so it never changes the file bytes or their order.
 func (e *taskExec) WriteOutput(p []byte) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -53,15 +99,74 @@ func (e *taskExec) WriteOutput(p []byte) error {
 	if e.limit > 0 && e.written+int64(len(p)) > e.limit {
 		remain := e.limit - e.written
 		if remain > 0 {
+			start := e.written
 			n, _ := e.file.Write(p[:remain])
 			e.written += int64(n)
+			e.observeOutputLocked(start, p[:n])
 		}
 		e.truncated = true
 		return errOutputLimit
 	}
+	start := e.written
 	n, err := e.file.Write(p)
 	e.written += int64(n)
+	e.observeOutputLocked(start, p[:n])
 	return err
+}
+
+// observeOutputLocked buffers successfully written bytes for task.output
+// events. e.mu must be held.
+func (e *taskExec) observeOutputLocked(start int64, data []byte) {
+	if e.emit == nil || len(data) == 0 {
+		return
+	}
+	if len(e.pending) == 0 {
+		e.pendingOffset = start
+	}
+	e.pending = append(e.pending, data...)
+	if len(e.pending) >= maxOutputEventBytes {
+		e.flushOutputLocked(false)
+	}
+}
+
+// flushOutputLocked emits buffered output as task.output events. When final is
+// false, a trailing incomplete UTF-8 sequence is kept for the next flush so
+// emitted offsets stay contiguous and no event contains half a rune; when
+// final is true the remaining bytes are emitted as-is (matching ReadOutput at
+// end of file). e.mu must be held.
+func (e *taskExec) flushOutputLocked(final bool) {
+	if e.emit == nil || len(e.pending) == 0 {
+		return
+	}
+	for len(e.pending) > 0 {
+		n := len(e.pending)
+		if n > maxOutputEventBytes {
+			n = maxOutputEventBytes
+		}
+		chunk := e.pending[:n]
+		if !(final && n == len(e.pending)) {
+			if trimmed := trimPartialRune(chunk); len(trimmed) != len(chunk) {
+				chunk = trimmed
+			}
+		}
+		if len(chunk) == 0 {
+			// The pending tail is shorter than one rune; wait for more bytes.
+			return
+		}
+		e.emit(events.TaskOutputPayload{
+			TaskID:     e.id,
+			Offset:     e.pendingOffset,
+			Data:       string(chunk),
+			NextOffset: e.pendingOffset + int64(len(chunk)),
+		})
+		e.pendingOffset += int64(len(chunk))
+		rest := e.pending[len(chunk):]
+		if len(rest) == 0 {
+			e.pending = nil
+			return
+		}
+		e.pending = append([]byte(nil), rest...)
+	}
 }
 
 // finish returns true exactly once so task completion is recorded once.
@@ -81,7 +186,11 @@ func (e *taskExec) close() {
 	if e.closed {
 		return
 	}
+	e.flushOutputLocked(true)
 	e.closed = true
+	if e.flushStop != nil {
+		close(e.flushStop)
+	}
 	if e.file != nil {
 		_ = e.file.Close()
 	}
@@ -93,12 +202,14 @@ type Terminal struct {
 	hostID    string
 	profileID string
 	title     string
+	createdAt string
 
 	mgr *Manager
 
 	mu           sync.Mutex
 	status       string
 	lastActivity time.Time
+	lastErr      string
 	current      *taskExec
 	pid          string
 	closing      bool
@@ -434,6 +545,7 @@ func (t *Terminal) finishCurrent(status string, exit *int, errMsg, taskID string
 	termStatus := t.status
 	persisted := t.persisted
 	t.lastActivity = time.Now()
+	idleSnap := t.snapshotLocked(t.baseTerminal())
 	t.mu.Unlock()
 
 	if !ex.finish() {
@@ -450,6 +562,7 @@ func (t *Terminal) finishCurrent(status string, exit *int, errMsg, taskID string
 	if err := t.mgr.store.FinishTask(ctx, ex.id, status, exit, errMsg); err != nil {
 		slog.Error("finish task", "task", ex.id, "error", err)
 	}
+	t.mgr.publishTaskUpdated(ex.id)
 	msg := "task finished with status " + status
 	if exit != nil {
 		msg = fmt.Sprintf("task finished with status %s (exit code %d)", status, *exit)
@@ -464,8 +577,11 @@ func (t *Terminal) finishCurrent(status string, exit *int, errMsg, taskID string
 	case core.TerminalIdle:
 		// Only clear the terminal row if it still points at this task: a new
 		// task may already have started after current was released.
-		if _, err := t.mgr.store.SetTerminalIdleIfTask(ctx, t.id, ex.id); err != nil {
+		changed, err := t.mgr.store.SetTerminalIdleIfTask(ctx, t.id, ex.id)
+		if err != nil {
 			slog.Error("update terminal status", "terminal", t.id, "error", err)
+		} else if changed {
+			t.mgr.publish(events.TypeTerminalUpdated, idleSnap)
 		}
 	case core.TerminalClosed:
 		if err := t.mgr.store.SetTerminalStatus(ctx, t.id, termStatus, ""); err != nil {
@@ -489,6 +605,8 @@ func (t *Terminal) onSessionEnd(msg string) {
 		if !closing {
 			lastErr = msg
 		}
+		t.lastErr = lastErr
+		t.lastActivity = time.Now()
 		t.mu.Unlock()
 
 		t.parser.Reset()
@@ -512,8 +630,10 @@ func (t *Terminal) onSessionEnd(msg string) {
 			}
 		}
 		if closing {
+			t.mgr.publish(events.TypeTerminalDeleted, events.IDPayload{ID: t.id})
 			t.mgr.audit("terminal.closed", "system", t.hostID, t.id, "", "terminal closed")
 		} else {
+			t.mgr.publish(events.TypeTerminalUpdated, t.snapshot(t.baseTerminal()))
 			t.mgr.audit("terminal.disconnected", "system", t.hostID, t.id, "", msg)
 		}
 		t.mgr.remove(t)
@@ -583,12 +703,29 @@ func (t *Terminal) interrupt() error {
 	return t.write([]byte{0x03})
 }
 
+// baseTerminal returns the immutable terminal fields used to build snapshots.
+func (t *Terminal) baseTerminal() core.Terminal {
+	return core.Terminal{
+		ID:        t.id,
+		HostID:    t.hostID,
+		ProfileID: t.profileID,
+		Title:     t.title,
+		CreatedAt: t.createdAt,
+	}
+}
+
 // snapshot returns a copy of the live state for the API.
 func (t *Terminal) snapshot(created core.Terminal) core.Terminal {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.snapshotLocked(created)
+}
+
+// snapshotLocked is snapshot for callers that already hold t.mu.
+func (t *Terminal) snapshotLocked(created core.Terminal) core.Terminal {
 	created.Status = t.status
 	created.LastActivity = core.FormatTime(t.lastActivity)
+	created.LastError = t.lastErr
 	if t.current != nil {
 		id := t.current.id
 		created.CurrentTaskID = &id

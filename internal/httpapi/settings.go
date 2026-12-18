@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"agent-ssh-proxy/internal/core"
+	"agent-ssh-proxy/internal/events"
 )
 
 // settingsInput is a partial update: a nil field keeps the stored value.
@@ -99,12 +100,14 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	s.manager.ApplySettings(next)
 
+	view := s.settingsView(next)
+	s.publish(events.TypeSettingsUpdated, view)
 	msg := "settings updated with no changes"
 	if len(changes) > 0 {
 		msg = "settings updated: " + strings.Join(changes, "; ")
 	}
 	s.audit("settings.updated", "web", "", "", "", msg)
-	writeJSON(w, http.StatusOK, s.settingsView(next))
+	writeJSON(w, http.StatusOK, view)
 }
 
 // checkRange builds the shared out-of-range error for one settings field.

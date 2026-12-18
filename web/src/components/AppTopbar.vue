@@ -2,22 +2,28 @@
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { CircleDot, Menu, ShieldCheck } from 'lucide-vue-next'
-import { health, healthCheckedAt, healthError } from '../lib/health'
+import { health, healthCheckedAt, healthError, serviceOnline, serviceStatusLabel } from '../lib/health'
+import { streamStatus } from '../lib/realtime'
 
 defineEmits<{ 'toggle-menu': [] }>()
 
 const route = useRoute()
 const title = computed(() => (route.meta.title as string | undefined) ?? '控制台')
-const online = computed(() => Boolean(health.value) && !healthError.value)
-const healthLabel = computed(() => {
-  if (healthError.value) return '服务不可达'
-  if (!health.value) return '检测中'
-  return '服务在线'
-})
+const online = serviceOnline
+const healthLabel = serviceStatusLabel
+const reconnecting = computed(
+  () => streamStatus.value === 'reconnecting' || streamStatus.value === 'connecting',
+)
 const version = computed(() => health.value?.version?.replace(/^v/, '') ?? '')
 const checked = computed(() => {
   if (!healthCheckedAt.value) return ''
   return healthCheckedAt.value.toLocaleTimeString('zh-CN', { hour12: false })
+})
+const chipTitle = computed(() => {
+  const parts: string[] = [healthLabel.value]
+  if (healthError.value) parts.push(healthError.value)
+  if (healthCheckedAt.value) parts.push(`最近健康检查 ${checked.value}`)
+  return parts.join(' · ')
 })
 </script>
 
@@ -37,8 +43,8 @@ const checked = computed(() => {
     <div class="topbar-right">
       <div
         class="conn-chip"
-        :class="{ offline: !online }"
-        :title="healthCheckedAt ? `最近检测 ${checked}` : '正在检测服务状态'"
+        :class="{ offline: !online, reconnecting }"
+        :title="chipTitle"
       >
         <CircleDot :size="12" />
         <span>{{ healthLabel }}</span>
@@ -126,6 +132,12 @@ const checked = computed(() => {
   border-color: rgba(251, 113, 133, 0.25);
   background: rgba(251, 113, 133, 0.07);
   color: #fda4af;
+}
+
+.conn-chip.reconnecting {
+  border-color: rgba(251, 191, 36, 0.3);
+  background: rgba(251, 191, 36, 0.07);
+  color: #fcd34d;
 }
 
 .conn-version {

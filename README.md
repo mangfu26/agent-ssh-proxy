@@ -69,6 +69,9 @@ chmod +x ./darwin-arm64/agent-ssh-proxy
 - `--listen`：HTTP 监听地址，默认 `127.0.0.1:8080`（Web 管理台、REST 与 MCP 共用）。
 - `--data-dir`：数据目录，指定后数据保存到该目录，例如 `--data-dir ./data`。
 - `--allow-remote`：默认 `false`；仅在监听非回环地址时才需要开启。
+- `--print-token`：把数据目录中已有的访问令牌（管理员令牌）打印到标准输出后退出，不启动服务、不创建或修改任何文件；可与 `--data-dir` 组合，例如 `agent-ssh-proxy --data-dir ./data --print-token`。
+- `--version`：打印版本后退出，不创建任何文件。
+- `--help`：打印中文帮助后退出；所有参数统一以双横线展示（解析时也兼容单横线写法）。
 
 省略 `--data-dir` 时的默认数据目录：
 
@@ -79,6 +82,8 @@ chmod +x ./darwin-arm64/agent-ssh-proxy
 | macOS | `~/Library/Application Support/agent-ssh-proxy` |
 
 启动后终端日志会打印管理台链接，其中带 `#token=` 的令牌用于初始化浏览器会话，直接用浏览器打开该链接即可，无需手工输入令牌。首次启动会自动创建访问令牌和凭据加密主密钥，Web 不依赖第三方 CDN。按 `Ctrl-C`（或发送 `SIGTERM`）可优雅停止服务。
+
+首次启动之后要再次查看访问令牌，可执行 `--print-token`（数据目录非默认时同时传 `--data-dir`），例如 `.\windows-amd64\agent-ssh-proxy.exe --data-dir .\data --print-token`。它只读取并校验已有的 `api_token` 文件，不启动服务、不创建或修改任何文件，服务运行时也可执行；令牌不存在或文件损坏时报错退出且不会覆盖文件。该令牌拥有完整管理权限，注意不要写入共享终端历史或日志。
 
 **升级**：下载新版 zip，用新的可执行文件替换旧的，保留原数据目录即可，数据库迁移不会删除已有数据。升级前建议先备份整个数据目录。更多细节见 [docs/deployment.md](docs/deployment.md)。
 

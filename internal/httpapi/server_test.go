@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"agent-ssh-proxy/internal/core"
+	"agent-ssh-proxy/internal/events"
 	"agent-ssh-proxy/internal/secret"
 	"agent-ssh-proxy/internal/sshx"
 	"agent-ssh-proxy/internal/store"
@@ -23,29 +24,39 @@ const testToken = "test-token-0123456789abcdef0123456789abcdef"
 
 func newTestServer(t *testing.T) *Server {
 	t.Helper()
+	return newTestServerWithHub(t, events.NewHub(events.DefaultBufferSize))
+}
+
+// newTestServerWithHub builds a test server whose store, manager and HTTP
+// layer all publish to hub.
+func newTestServerWithHub(t *testing.T, hub *events.Hub) *Server {
+	t.Helper()
 	dir := t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
+	st.SetEventHub(hub)
 	box, err := secret.NewBox(make([]byte, secret.KeySize))
 	if err != nil {
 		t.Fatalf("box: %v", err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	mgr, err := sshx.NewManager(st, box, log, sshx.Options{DataDir: dir})
+	mgr, err := sshx.NewManager(st, box, log, sshx.Options{DataDir: dir, Events: hub})
 	if err != nil {
 		t.Fatalf("manager: %v", err)
 	}
 	t.Cleanup(func() {
 		mgr.Close()
 		st.Close()
+		hub.Close()
 	})
 	return New(st, box, mgr, log, Options{
 		Listen:  "127.0.0.1:8080",
 		DataDir: dir,
 		Token:   testToken,
 		Version: core.Version,
+		Events:  hub,
 	})
 }
 

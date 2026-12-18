@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"agent-ssh-proxy/internal/core"
+	"agent-ssh-proxy/internal/events"
 	"agent-ssh-proxy/internal/secret"
 	"agent-ssh-proxy/internal/store"
 )
@@ -65,6 +66,9 @@ type Options struct {
 	StartupTimeout      time.Duration
 	OutputLimit         int64
 	Policy              Policy
+	// Events is the optional event hub for terminal, task, output and audit
+	// events. A nil hub disables event publishing.
+	Events *events.Hub
 }
 
 // Manager owns all live terminals.
@@ -80,6 +84,7 @@ type Manager struct {
 	startupTimeout time.Duration
 	outputLimit    int64
 	policy         Policy
+	events         *events.Hub
 
 	// configMu serialises configuration changes against terminal creation.
 	// CreateTerminal holds RLock until the new terminal is registered as
@@ -134,6 +139,7 @@ func NewManager(st *store.Store, box *secret.Box, log *slog.Logger, opts Options
 		startupTimeout: opts.StartupTimeout,
 		outputLimit:    opts.OutputLimit,
 		policy:         opts.Policy,
+		events:         opts.Events,
 		terms:          make(map[string]*Terminal),
 		stop:           make(chan struct{}),
 	}
@@ -179,6 +185,39 @@ func (m *Manager) outputLimitNow() int64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.outputLimit
+}
+
+// publish sends an event when an event hub is configured. Publishing is
+// non-blocking, so it is safe to call while holding manager or terminal locks.
+func (m *Manager) publish(typ string, payload any) {
+	if m.events != nil {
+		m.events.Publish(typ, payload)
+	}
+}
+
+// outputEmitter returns the callback that turns buffered task output into
+// task.output events, or nil when events are disabled.
+func (m *Manager) outputEmitter() func(events.TaskOutputPayload) {
+	if m.events == nil {
+		return nil
+	}
+	return func(p events.TaskOutputPayload) {
+		m.events.Publish(events.TypeTaskOutput, p)
+	}
+}
+
+// publishTaskUpdated publishes the stored snapshot of a task after a state
+// change. The row is re-read so the payload matches GET /api/tasks/{id}.
+func (m *Manager) publishTaskUpdated(taskID string) {
+	if m.events == nil {
+		return
+	}
+	task, err := m.store.GetTask(context.Background(), taskID)
+	if err != nil {
+		m.log.Debug("publish task event", "task", taskID, "error", err)
+		return
+	}
+	m.events.Publish(events.TypeTaskUpdated, task)
 }
 
 func (m *Manager) audit(typ, actor, hostID, terminalID, taskID, msg string) {
@@ -262,6 +301,8 @@ func (m *Manager) TestProfile(ctx context.Context, profileID, trustFingerprint, 
 		if err := m.store.SetHostKey(ctx, h.ID, fp); err != nil {
 			return "", err
 		}
+		h.HostKey = fp
+		m.publish(events.TypeHostUpdated, h)
 		m.audit("host.trusted", actor, h.ID, "", "", "trusted host key "+fp)
 	}
 	m.audit("profile.tested", actor, h.ID, "", "", "ssh authentication succeeded for "+p.Username)
@@ -300,6 +341,7 @@ func (m *Manager) CreateTerminal(ctx context.Context, profileID, title, actor st
 		hostID:       h.ID,
 		profileID:    p.ID,
 		title:        title,
+		createdAt:    term.CreatedAt,
 		mgr:          m,
 		status:       core.TerminalStarting,
 		lastActivity: time.Now(),
@@ -358,6 +400,8 @@ func (m *Manager) CreateTerminal(ctx context.Context, profileID, title, actor st
 		m.audit("terminal.connection_failed", actor, h.ID, t.id, "", "terminal could not be persisted: "+err.Error())
 		return core.Terminal{}, err
 	}
+	out := t.snapshot(term)
+	m.publish(events.TypeTerminalCreated, out)
 	m.audit("terminal.opened", actor, h.ID, t.id, "", fmt.Sprintf("terminal opened for profile %s", p.Name))
 
 	if strings.TrimSpace(p.InitScript) != "" {
@@ -375,7 +419,7 @@ func (m *Manager) CreateTerminal(ctx context.Context, profileID, title, actor st
 			}
 		}()
 	}
-	return t.snapshot(term), nil
+	return out, nil
 }
 
 func (m *Manager) remove(t *Terminal) {
@@ -424,6 +468,7 @@ func (m *Manager) CloseTerminal(ctx context.Context, id, actor string) error {
 	if err := m.store.SetTerminalStatus(ctx, id, core.TerminalClosed, ""); err != nil {
 		return err
 	}
+	m.publish(events.TypeTerminalDeleted, events.IDPayload{ID: id})
 	m.audit("terminal.closed", actor, term.HostID, id, "", "terminal closed")
 	return nil
 }
@@ -578,8 +623,11 @@ func (m *Manager) StartTask(ctx context.Context, req StartTaskRequest) (*core.Ta
 			return nil, false, core.Errorf(409, "request_conflict",
 				"request_id %s was already used with a different payload", req.RequestID)
 		}
+		// Idempotent replay returns the existing task and publishes nothing:
+		// the task's events were emitted when it was really created.
 		return existing, true, nil
 	}
+	m.publish(events.TypeTaskCreated, task)
 
 	decision, reason, err := m.policy.Evaluate(ctx, PolicyRequest{
 		TerminalID: t.id,
@@ -592,11 +640,13 @@ func (m *Manager) StartTask(ctx context.Context, req StartTaskRequest) (*core.Ta
 	if err != nil {
 		t.mu.Unlock()
 		_ = m.store.FinishTask(ctx, task.ID, core.TaskFailed, nil, "policy evaluation failed: "+err.Error())
+		m.publishTaskUpdated(task.ID)
 		return nil, false, err
 	}
 	if decision == PolicyDeny {
 		t.mu.Unlock()
 		_ = m.store.FinishTask(ctx, task.ID, core.TaskRejected, nil, reason)
+		m.publishTaskUpdated(task.ID)
 		m.audit("task.rejected", req.ActorID, task.HostID, task.TerminalID, task.ID, "command rejected by policy: "+reason)
 		task.Status = core.TaskRejected
 		return &task, false, nil
@@ -604,6 +654,7 @@ func (m *Manager) StartTask(ctx context.Context, req StartTaskRequest) (*core.Ta
 	if decision == PolicyPending {
 		t.mu.Unlock()
 		_ = m.store.FinishTask(ctx, task.ID, core.TaskAwaitingApproval, nil, "")
+		m.publishTaskUpdated(task.ID)
 		m.audit("task.awaiting_approval", req.ActorID, task.HostID, task.TerminalID, task.ID,
 			"command is awaiting approval (approval API is not implemented yet)")
 		task.Status = core.TaskAwaitingApproval
@@ -615,11 +666,12 @@ func (m *Manager) StartTask(ctx context.Context, req StartTaskRequest) (*core.Ta
 	if err != nil {
 		t.mu.Unlock()
 		_ = m.store.FinishTask(ctx, task.ID, core.TaskFailed, nil, "cannot create output file: "+err.Error())
+		m.publishTaskUpdated(task.ID)
 		return nil, false, core.Errorf(500, "output_file_failed", "cannot create task output file: %v", err)
 	}
 
 	token := randomToken()
-	ex := newTaskExec(task.ID, token, file, outputLimit)
+	ex := newTaskExec(task.ID, token, file, outputLimit, m.outputEmitter())
 	t.current = ex
 	t.status = core.TerminalRunning
 	t.lastActivity = time.Now()
@@ -640,14 +692,20 @@ func (m *Manager) StartTask(ctx context.Context, req StartTaskRequest) (*core.Ta
 
 	t.parser.SetToken(token, ex)
 	writeErr := t.write([]byte(taskCommand(token, req.Command)))
+	if writeErr == nil {
+		task.Status = core.TaskRunning
+		task.StartedAt = &started
+		// Publish while still holding t.mu so the running events are ordered
+		// before any completion events from the output pump.
+		m.publish(events.TypeTaskUpdated, task)
+		m.publish(events.TypeTerminalUpdated, t.snapshotLocked(t.baseTerminal()))
+	}
 	t.mu.Unlock()
 	if writeErr != nil {
 		t.finishCurrent(core.TaskUnknown, nil, "cannot write command to the remote shell: "+writeErr.Error(), task.ID)
 		return nil, false, core.Errorf(409, "terminal_not_connected", "cannot write to the remote shell: %v", writeErr)
 	}
 
-	task.Status = core.TaskRunning
-	task.StartedAt = &started
 	m.audit("task.started", req.ActorID, task.HostID, task.TerminalID, task.ID,
 		fmt.Sprintf("command started (purpose %q)", task.Purpose))
 	return &task, false, nil

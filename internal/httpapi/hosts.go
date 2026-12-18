@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"agent-ssh-proxy/internal/core"
+	"agent-ssh-proxy/internal/events"
 )
 
 type hostInput struct {
@@ -47,6 +48,7 @@ func (s *Server) handleCreateHost(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	s.publish(events.TypeHostCreated, host)
 	s.audit("host.created", "web", host.ID, "", "", "host "+host.Name+" ("+host.Address+") created")
 	writeJSON(w, http.StatusCreated, host)
 }
@@ -88,6 +90,7 @@ func (s *Server) handleUpdateHost(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, mapStoreErr(err, "host"))
 		return
 	}
+	s.publish(events.TypeHostUpdated, host)
 	s.audit("host.updated", "web", host.ID, "", "", "host "+host.Name+" updated")
 	writeJSON(w, http.StatusOK, host)
 }
@@ -107,6 +110,7 @@ func (s *Server) handleDeleteHost(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, mapStoreErr(err, "host"))
 		return
 	}
+	s.publish(events.TypeHostDeleted, events.IDPayload{ID: id})
 	s.audit("host.deleted", "web", id, "", "", "host "+host.Name+" and its profiles deleted")
 	w.WriteHeader(http.StatusNoContent)
 }

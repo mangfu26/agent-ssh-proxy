@@ -7,7 +7,8 @@ import DialogHost from './components/DialogHost.vue'
 import ToastHost from './components/ToastHost.vue'
 import { authBus } from './api/client'
 import { toast } from './lib/toast'
-import { startHealthPolling, stopHealthPolling } from './lib/health'
+import { checkHealth } from './lib/health'
+import { streamStatus } from './lib/realtime'
 
 const route = useRoute()
 const router = useRouter()
@@ -36,14 +37,18 @@ watch(
   { immediate: true },
 )
 
+// Re-check /healthz at startup and whenever the realtime stream (re)connects.
+watch(streamStatus, (status, previous) => {
+  if (status === 'connected' && previous !== 'connected') void checkHealth()
+})
+
 onMounted(() => {
   authBus.addEventListener('expired', onExpired)
-  startHealthPolling()
+  void checkHealth()
 })
 
 onBeforeUnmount(() => {
   authBus.removeEventListener('expired', onExpired)
-  stopHealthPolling()
 })
 </script>
 

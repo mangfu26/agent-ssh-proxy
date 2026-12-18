@@ -599,7 +599,7 @@ func TestTaskExecFlagsOnlyRealTruncation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	ex := newTaskExec("task", "token", f, 5)
+	ex := newTaskExec("task", "token", f, 5, nil)
 	if err := ex.WriteOutput([]byte("abcde")); err != nil {
 		t.Fatalf("exact fit rejected: %v", err)
 	}

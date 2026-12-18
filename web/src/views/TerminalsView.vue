@@ -30,7 +30,7 @@ import { errorMessage, toast } from '../lib/toast'
 import { isTaskActive } from '../lib/status'
 import { testProfileInteractive } from '../lib/trust'
 import { formatDateTime, relativeTime, shortId } from '../lib/format'
-import { usePolling } from '../composables/usePolling'
+import { useResync, useStreamEvent } from '../lib/realtime'
 
 const route = useRoute()
 const router = useRouter()
@@ -81,7 +81,11 @@ const sortedTerminals = computed(() =>
 const selected = computed(() => terminals.value.find((terminal) => terminal.id === selectedId.value) ?? null)
 
 const sortedTasks = computed(() =>
-  [...tasks.value].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()),
+  [...tasks.value].sort((a, b) => {
+    const diff = new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    if (diff !== 0) return diff
+    return b.id.localeCompare(a.id)
+  }),
 )
 
 const viewTask = computed(() => tasks.value.find((task) => task.id === viewTaskId.value) ?? null)
@@ -130,11 +134,46 @@ function newRequestId(): string {
   })
 }
 
+function byCreatedAsc<T extends { id: string; created_at: string }>(a: T, b: T): number {
+  const diff = new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+  if (diff !== 0) return diff
+  return a.id.localeCompare(b.id)
+}
+
+function sortTasksNewest(list: Task[]): Task[] {
+  return [...list].sort((a, b) => {
+    const diff = new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    if (diff !== 0) return diff
+    return b.id.localeCompare(a.id)
+  })
+}
+
+function normalizeSelection(): void {
+  if (selectedId.value && !terminals.value.some((terminal) => terminal.id === selectedId.value)) {
+    selectedId.value = null
+    tasks.value = []
+    viewTaskId.value = null
+  }
+  if (!selectedId.value && terminals.value.length > 0) {
+    selectedId.value = sortedTerminals.value[0]?.id ?? null
+  }
+}
+
+let listEpoch = 0
+let pendingListReload = false
+let taskEpoch = 0
+let pendingTasksReload = false
+let tasksRequestSeq = 0
+
 async function loadLists(silent = false) {
-  if (listRefreshing.value) return
+  if (listRefreshing.value) {
+    pendingListReload = true
+    return
+  }
   listRefreshing.value = true
   if (!silent) loading.value = true
   listError.value = ''
+  const epochAtStart = listEpoch
   const results = await Promise.allSettled([
     api.listTerminals(),
     api.listHosts(),
@@ -146,44 +185,58 @@ async function loadLists(silent = false) {
     terminals.value = showClosed.value
       ? allTerminals
       : allTerminals.filter((terminal) => terminal.status !== 'closed')
-    if (selectedId.value && !terminals.value.some((terminal) => terminal.id === selectedId.value)) {
-      selectedId.value = null
-      tasks.value = []
-      viewTaskId.value = null
-    }
-    if (!selectedId.value && terminals.value.length > 0) {
-      selectedId.value = sortedTerminals.value[0]?.id ?? null
-    }
+    normalizeSelection()
   } else {
     listError.value = errorMessage(t.reason)
   }
-  if (h.status === 'fulfilled') hosts.value = h.value
-  if (p.status === 'fulfilled') profiles.value = p.value
+  if (h.status === 'fulfilled') hosts.value = [...h.value].sort(byCreatedAsc)
+  if (p.status === 'fulfilled') profiles.value = [...p.value].sort(byCreatedAsc)
   loading.value = false
   listRefreshing.value = false
+  if (listEpoch !== epochAtStart) pendingListReload = true
+  if (pendingListReload) {
+    pendingListReload = false
+    void loadLists(true)
+  }
 }
 
 async function loadTasks(silent = false) {
-  if (!selectedId.value || tasksLoading.value) return
   const terminalId = selectedId.value
+  if (!terminalId) {
+    tasks.value = []
+    viewTaskId.value = null
+    tasksError.value = ''
+    return
+  }
+  const seq = ++tasksRequestSeq
   tasksLoading.value = true
   if (!silent) tasksError.value = ''
+  const epochAtStart = taskEpoch
   try {
     const list = await api.listTasks({ terminal_id: terminalId })
-    if (selectedId.value !== terminalId) return
-    tasks.value = list
+    if (seq !== tasksRequestSeq || selectedId.value !== terminalId) return
+    tasks.value = sortTasksNewest(list).slice(0, 500)
     tasksError.value = ''
-    if (!viewTaskId.value || !list.some((task) => task.id === viewTaskId.value)) {
+    if (!viewTaskId.value || !tasks.value.some((task) => task.id === viewTaskId.value)) {
       const current = selected.value?.current_task_id ?? null
       viewTaskId.value =
-        (current && list.some((task) => task.id === current) ? current : null) ??
+        (current && tasks.value.some((task) => task.id === current) ? current : null) ??
         sortedTasks.value[0]?.id ??
         null
     }
+    if (taskEpoch !== epochAtStart) pendingTasksReload = true
   } catch (err) {
-    if (selectedId.value === terminalId) tasksError.value = errorMessage(err)
+    if (seq === tasksRequestSeq && selectedId.value === terminalId) {
+      tasksError.value = errorMessage(err)
+    }
   } finally {
-    tasksLoading.value = false
+    if (seq === tasksRequestSeq) {
+      tasksLoading.value = false
+      if (pendingTasksReload) {
+        pendingTasksReload = false
+        if (selectedId.value) void loadTasks(true)
+      }
+    }
   }
 }
 
@@ -356,17 +409,106 @@ watch(
   },
 )
 
-const listPolling = usePolling(() => loadLists(true), { interval: 7000 })
-const tasksPolling = usePolling(
-  async () => {
-    if (!selectedId.value) return
-    if (tasksLoading.value) return
-    await loadTasks(true)
-  },
-  {
-    interval: () => (viewTaskActive.value || selected.value?.status === 'running' ? 2500 : 6000),
-  },
-)
+function upsertHost(host: Host): void {
+  const next = hosts.value.filter((item) => item.id !== host.id)
+  next.push(host)
+  hosts.value = next.sort(byCreatedAsc)
+}
+
+function upsertProfile(profile: Profile): void {
+  const next = profiles.value.filter((item) => item.id !== profile.id)
+  next.push(profile)
+  profiles.value = next.sort(byCreatedAsc)
+}
+
+function clearSelected(): void {
+  selectedId.value = null
+  tasks.value = []
+  viewTaskId.value = null
+}
+
+function upsertTerminal(terminal: Terminal): void {
+  if (!showClosed.value && terminal.status === 'closed') {
+    if (terminals.value.some((item) => item.id === terminal.id)) {
+      terminals.value = terminals.value.filter((item) => item.id !== terminal.id)
+      if (selectedId.value === terminal.id) clearSelected()
+    }
+    normalizeSelection()
+    return
+  }
+  const index = terminals.value.findIndex((item) => item.id === terminal.id)
+  if (index >= 0) {
+    const next = [...terminals.value]
+    next[index] = terminal
+    terminals.value = next
+  } else {
+    terminals.value = [...terminals.value, terminal]
+  }
+  normalizeSelection()
+}
+
+function upsertTaskForSelected(task: Task): void {
+  if (!selectedId.value || task.terminal_id !== selectedId.value) return
+  taskEpoch += 1
+  tasks.value = sortTasksNewest([
+    ...tasks.value.filter((item) => item.id !== task.id),
+    task,
+  ]).slice(0, 500)
+  if (!viewTaskId.value || !tasks.value.some((item) => item.id === viewTaskId.value)) {
+    const current = selected.value?.current_task_id ?? null
+    viewTaskId.value =
+      (current && tasks.value.some((item) => item.id === current) ? current : null) ??
+      sortedTasks.value[0]?.id ??
+      null
+  }
+}
+
+useStreamEvent<Terminal>(['terminal.created', 'terminal.updated'], (terminal) => {
+  listEpoch += 1
+  upsertTerminal(terminal)
+})
+useStreamEvent<{ id: string }>('terminal.deleted', (payload) => {
+  listEpoch += 1
+  const existing = terminals.value.find((item) => item.id === payload.id)
+  if (!showClosed.value) {
+    if (existing) {
+      terminals.value = terminals.value.filter((item) => item.id !== payload.id)
+      if (selectedId.value === payload.id) clearSelected()
+      normalizeSelection()
+    }
+    return
+  }
+  if (existing && existing.status !== 'closed') {
+    terminals.value = terminals.value.map((item) =>
+      item.id === payload.id ? { ...item, status: 'closed' as const } : item,
+    )
+  }
+})
+useStreamEvent<Host>(['host.created', 'host.updated'], (host) => {
+  listEpoch += 1
+  upsertHost(host)
+})
+useStreamEvent<{ id: string }>('host.deleted', (payload) => {
+  listEpoch += 1
+  hosts.value = hosts.value.filter((host) => host.id !== payload.id)
+  profiles.value = profiles.value.filter((profile) => profile.host_id !== payload.id)
+})
+useStreamEvent<Profile>(['profile.created', 'profile.updated'], (profile) => {
+  listEpoch += 1
+  upsertProfile(profile)
+})
+useStreamEvent<{ id: string }>('profile.deleted', (payload) => {
+  listEpoch += 1
+  profiles.value = profiles.value.filter((profile) => profile.id !== payload.id)
+})
+useStreamEvent<Task>(['task.created', 'task.updated'], (task) => {
+  upsertTaskForSelected(task)
+})
+useResync(() => {
+  void loadLists(true).then(() => {
+    if (selectedId.value) void loadTasks(true)
+  })
+})
 
 onMounted(async () => {
   await loadLists()
@@ -382,8 +524,6 @@ onMounted(async () => {
     delete query.new
     void router.replace({ query })
   }
-  listPolling.start()
-  tasksPolling.start()
 })
 </script>
 

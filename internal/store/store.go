@@ -15,12 +15,18 @@ import (
 	_ "modernc.org/sqlite"
 
 	"agent-ssh-proxy/internal/core"
+	"agent-ssh-proxy/internal/events"
 )
 
 // Store is the persistence layer.
 type Store struct {
-	db *sql.DB
+	db     *sql.DB
+	events *events.Hub
 }
+
+// SetEventHub attaches the event hub that receives audit.created events. It
+// is optional and must be called before the store is used concurrently.
+func (s *Store) SetEventHub(h *events.Hub) { s.events = h }
 
 // Open opens (and migrates) the database at path.
 func Open(path string) (*Store, error) {
@@ -842,6 +848,9 @@ func (s *Store) AddAudit(ctx context.Context, e *core.AuditEntry) error {
 		return fmt.Errorf("store: audit id: %w", err)
 	}
 	e.ID = id
+	if s.events != nil {
+		s.events.Publish(events.TypeAuditCreated, *e)
+	}
 	return nil
 }
 

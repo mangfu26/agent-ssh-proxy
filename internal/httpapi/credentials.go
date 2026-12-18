@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"agent-ssh-proxy/internal/core"
+	"agent-ssh-proxy/internal/events"
 )
 
 type credentialInput struct {
@@ -68,6 +69,7 @@ func (s *Server) handleCreateCredential(w http.ResponseWriter, r *http.Request) 
 		writeAPIError(w, err)
 		return
 	}
+	s.publish(events.TypeCredentialCreated, cred)
 	s.audit("credential.created", "web", "", "", "", "credential "+cred.Name+" ("+cred.Type+") created")
 	writeJSON(w, http.StatusCreated, cred)
 }
@@ -156,6 +158,7 @@ func (s *Server) handleUpdateCredential(w http.ResponseWriter, r *http.Request) 
 
 	cred.Name = in.Name
 	cred.Type = newType
+	s.publish(events.TypeCredentialUpdated, cred)
 	s.audit("credential.updated", "web", "", "", "", "credential "+cred.Name+" updated")
 	writeJSON(w, http.StatusOK, cred)
 }
@@ -181,6 +184,7 @@ func (s *Server) handleDeleteCredential(w http.ResponseWriter, r *http.Request) 
 		writeAPIError(w, mapStoreErr(err, "credential"))
 		return
 	}
+	s.publish(events.TypeCredentialDeleted, events.IDPayload{ID: id})
 	s.audit("credential.deleted", "web", "", "", "", "credential "+cred.Name+" deleted")
 	w.WriteHeader(http.StatusNoContent)
 }

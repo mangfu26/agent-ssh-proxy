@@ -41,6 +41,7 @@
 - 已有令牌文件只要长度不少于 32 个字符且不含空白就被接受；过短、含空白或不可读时服务拒绝启动，**不会覆盖**。
 - 所有 REST 与 MCP 请求使用 `Authorization: Bearer <token>`；`/healthz` 与 Web 静态资源是公开例外，不需要令牌。比较时先检查长度，再用常量时间比较，避免时序侧信道。
 - 启动日志会打印带 `#token=...` 的 Web 管理链接。该令牌会出现在终端输出/进程日志中，应避免在共享终端或日志采集系统中泄露。
+- 之后可随时用命令行 `--print-token` 再次查看已有令牌（数据目录非默认时配合 `--data-dir`）：它只读校验 `api_token` 并仅把令牌本身打印到标准输出后退出，不启动服务、不创建或修改任何文件或目录；令牌或数据目录不存在、令牌损坏时报错退出且不创建、不覆盖文件，错误信息不回显令牌内容。输出与启动日志中的令牌同为管理员令牌，会进入终端显示及可能的终端历史或日志采集，应避免在共享终端或日志系统中执行或记录。
 - 浏览器把令牌保存在 `sessionStorage`（键 `agent-ssh-proxy.token`），登录后从地址栏移除 `#token=`；关闭会话后不持久化到 `localStorage`。
 - 没有令牌过期、刷新、吊销列表或多令牌机制。轮换方式：停止服务，用一个新的、满足长度要求的令牌替换 `api_token` 文件，再启动；旧令牌随即失效。删除令牌文件会让服务在下次启动时生成新令牌。
 
@@ -58,6 +59,17 @@
 1. 保持服务监听回环地址，用 SSH 隧道访问。
 2. 在同机放置 HTTPS 反向代理，由代理终止 TLS；上游指向 `127.0.0.1`。
 3. 只有在隔离网络且明确接受明文风险时，才直接 `--allow-remote` 监听。
+
+## 实时事件流（SSE）
+
+- `GET /api/events` 与 REST 共用同一个 Bearer 令牌与同源检查：令牌必须放在请求头 `Authorization: Bearer <token>`，不要放进 URL 查询参数（URL 容易进入日志、历史记录与代理访问日志）。认证失败返回常规 JSON `401`，跨源或非法 `Origin` 返回 JSON `403`，不会建立事件流。
+- 浏览器前端使用 `fetch` 携带 `Authorization` 请求头流式读取 `text/event-stream` 响应体，不使用原生 `EventSource`（它无法设置请求头，只能把令牌放进 URL）。
+- 管理台只在持有令牌时建立事件流；重连携带 `Last-Event-ID` 请求头（同样不放 URL），收到 `401` 立即清除本标签页令牌并停止重连，转入重新登录；未登录页面不会连接 `/api/events`。
+- 事件 payload 的数据范围与 REST 一致，不包含凭据秘密：`Credential` 类型本身没有秘密字段；审计事件沿用“消息不含密码、私钥或口令”的规则。事件流仍仅限持有令牌的调用方访问。
+- 响应头带 `X-Accel-Buffering: no` 与 `Cache-Control: no-cache`；经反向代理部署时，代理也必须对该路径关闭响应缓冲，否则事件会被攒批延迟甚至长时间不下发。
+- 事件中心对每个订阅者使用有界队列与非阻塞投递：慢客户端不会阻塞 SSH 输出泵、配置写接口或其他订阅者；落后时服务端丢弃排队事件并发送 `resync`，客户端应重新拉取 REST 快照。
+- 事件只在进程内保留最近 1024 条（其中 `task.output` 片段最多 32 KiB 原始字节一条），不落盘；任务输出事件不改变输出文件内容与截断语义。重启后序号归零、缓冲清空。
+- 事件流是长连接，不设置写超时；服务关闭时先关闭事件中心以结束全部流。反向代理应配置合理的空闲超时，客户端应实现重连与 `Last-Event-ID` 续传。
 
 ## 自启动安全边界
 
@@ -89,11 +101,11 @@
 - 单任务输出上限默认 100 MiB，可在设置中调整；超过后丢弃后续字节并标记 `output_truncated`，不会无限写盘。
 - 每主机活动终端上限默认 10 个，可在设置中调整；任务列表默认返回最近 500 条，审计读取上限 1000 条。
 - 修改运行时设置（`PUT /api/settings`）属于配置写操作，需要 Bearer 令牌并通过同源检查；服务没有只读权限角色，任何持有令牌的调用方都能修改设置。
-- 没有全局限额、自动清理、速率限制或并发请求上限；部署方需自行保护磁盘和 CPU。
+- 没有全局限额、自动清理、速率限制或并发请求上限（SSE 长连接也只受进程与文件描述符限制）；部署方需自行保护磁盘和 CPU。
 
 ## 审计与秘密处理
 
-审计记录配置、信任、终端和任务生命周期事件，例如 `host.created`、`credential.updated`、`settings.updated`、`autostart.enabled`、`autostart.disabled`、`host.trusted`、`terminal.opened`、`terminal.disconnected`、`task.started`、`task.succeeded`、`task.unknown`、`task.output_truncated`。
+审计记录配置、信任、终端和任务生命周期事件，例如 `host.created`、`credential.updated`、`settings.updated`、`autostart.enabled`、`autostart.disabled`、`host.trusted`、`terminal.opened`、`terminal.disconnected`、`task.started`、`task.succeeded`、`task.unknown`、`task.output_truncated`。每条审计写入成功后同时以 `audit.created` 事件推送到 SSE 流，内容与 `GET /api/audit` 元素一致。
 
 - 审计消息不包含密码、私钥或口令；凭据相关事件只记录名称和类型。
 - 任务表保存完整命令文本，审计只记录 `purpose` 和状态/错误摘要；命令本身可能包含业务敏感信息。

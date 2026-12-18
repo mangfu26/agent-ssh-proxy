@@ -19,6 +19,7 @@ import (
 
 	"agent-ssh-proxy/internal/autostart"
 	"agent-ssh-proxy/internal/core"
+	"agent-ssh-proxy/internal/events"
 	"agent-ssh-proxy/internal/secret"
 	"agent-ssh-proxy/internal/sshx"
 	"agent-ssh-proxy/internal/store"
@@ -39,7 +40,14 @@ type Options struct {
 	// AutostartArgs are the startup arguments registered for autostart, used
 	// to warn when a remote-exposure flag becomes persistent.
 	AutostartArgs []string
+	// Events is the event hub shared with the store and the SSH manager. When
+	// nil the server creates a private hub, so /api/events still works for
+	// live events published by the HTTP layer itself.
+	Events *events.Hub
 }
+
+// sseHeartbeatInterval is how often an idle SSE stream sends a comment frame.
+const sseHeartbeatInterval = 15 * time.Second
 
 // Server wires the HTTP API to the store and terminal manager.
 type Server struct {
@@ -53,12 +61,20 @@ type Server struct {
 	mcp           http.Handler
 	autostart     autostart.Controller
 	autostartArgs []string
+	events        *events.Hub
+	// heartbeat is the SSE comment interval; tests may shorten it. It is not
+	// an externally configurable option.
+	heartbeat time.Duration
 }
 
 // New builds the API server and its routes.
 func New(st *store.Store, box *secret.Box, manager *sshx.Manager, log *slog.Logger, opts Options) *Server {
 	if log == nil {
 		log = slog.Default()
+	}
+	hub := opts.Events
+	if hub == nil {
+		hub = events.NewHub(events.DefaultBufferSize)
 	}
 	s := &Server{
 		store:         st,
@@ -70,9 +86,19 @@ func New(st *store.Store, box *secret.Box, manager *sshx.Manager, log *slog.Logg
 		mux:           http.NewServeMux(),
 		autostart:     opts.Autostart,
 		autostartArgs: append([]string(nil), opts.AutostartArgs...),
+		events:        hub,
+		heartbeat:     sseHeartbeatInterval,
 	}
 	s.routes()
 	return s
+}
+
+// publish broadcasts a resource event when a hub is attached. Publishing is
+// non-blocking and safe to call while holding the configuration lock.
+func (s *Server) publish(typ string, payload any) {
+	if s.events != nil {
+		s.events.Publish(typ, payload)
+	}
 }
 
 // SetMCPHandler mounts the MCP endpoint behind the same auth and origin
@@ -112,6 +138,7 @@ func (s *Server) configMutation(next http.HandlerFunc) http.Handler {
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 
+	s.mux.Handle("GET /api/events", s.protect(http.HandlerFunc(s.handleEvents)))
 	s.mux.Handle("GET /api/settings", s.protect(http.HandlerFunc(s.handleGetSettings)))
 	s.mux.Handle("PUT /api/settings", s.protect(s.configMutation(s.handleUpdateSettings)))
 	s.mux.Handle("GET /api/autostart", s.protect(http.HandlerFunc(s.handleGetAutostart)))

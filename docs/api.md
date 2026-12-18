@@ -2,7 +2,7 @@
 
 > 本文档覆盖 REST 路由、请求/响应形状、错误码、鉴权与同源规则，以及 MCP 工具契约。阅读时机：改动接口、新增 MCP 工具、编写客户端或对接 Agent 前。任务/输出语义见 [protocol.md](protocol.md)。
 
-服务默认地址 `http://127.0.0.1:8080`，版本 `0.2.0`。除 `/healthz` 和 Web 静态资源外，`/api/...` 与 `/mcp` 都需要认证。
+服务默认地址 `http://127.0.0.1:8080`，版本 `0.3.0`。除 `/healthz` 和 Web 静态资源外，`/api/...` 与 `/mcp` 都需要认证。
 
 ## 认证与同源
 
@@ -40,6 +40,7 @@ Authorization: Bearer <服务访问令牌>
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/healthz` | 公开健康检查。 |
+| GET | `/api/events` | SSE（Server-Sent Events，服务器发送事件）实时事件流。 |
 | GET | `/api/settings` | 读取运行时设置。 |
 | PUT | `/api/settings` | 更新运行时设置。 |
 | GET | `/api/autostart` | 读取登录自启动注册状态。 |
@@ -66,7 +67,7 @@ Authorization: Bearer <服务访问令牌>
 `GET /healthz`（仅 GET）：
 
 ```json
-{ "status": "ok", "version": "0.2.0" }
+{ "status": "ok", "version": "0.3.0" }
 ```
 
 其他方法返回 `405 method_not_allowed`。
@@ -78,7 +79,7 @@ Authorization: Bearer <服务访问令牌>
   "listen": "127.0.0.1:8080",
   "data_dir": "C:\\Users\\me\\AppData\\Roaming\\agent-ssh-proxy",
   "max_terminals_per_host": 10,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "mcp_endpoint": "/mcp",
   "idle_timeout_minutes": 10,
   "task_output_limit_mib": 100
@@ -408,6 +409,120 @@ AuditEntry：
 ```
 
 `host_id`、`terminal_id`、`task_id` 在无关时省略。审计不记录凭据正文；`actor_id` 是来源标记（配置操作通常为 `web`，MCP 操作为 `mcp`，系统事件为 `system`）。
+
+## 实时事件流（SSE）
+
+`GET /api/events` 以 SSE（Server-Sent Events，服务器发送事件）长连接推送服务端事件。REST 接口与行为保持不变，SSE 只做增量通知；完整状态仍由 REST 提供，前端按事件类型更新本地状态或重新拉取对应快照。
+
+### 鉴权、同源与响应头
+
+- 与 REST 共用 Bearer 令牌与同源检查：令牌放在请求头 `Authorization: Bearer <token>`，不要放在 URL 查询参数；未认证返回 `401 unauthorized`，跨源或非法 Origin 返回 `403 origin_forbidden`，错误体为与其它接口一致的 JSON（`Content-Type: application/json; charset=utf-8`），不会建立事件流。
+- 浏览器用 `fetch` 携带 `Authorization` 请求头流式读取响应体；不使用原生 `EventSource`（它无法设置请求头）。
+- 成功响应头：
+
+```http
+Content-Type: text/event-stream; charset=utf-8
+Cache-Control: no-cache
+Connection: keep-alive
+X-Accel-Buffering: no
+```
+
+- 只有 `GET`；其它方法按未知 API 路径处理（认证后返回 `404 not_found`）。
+- 服务关闭或事件中心关闭时，事件流结束并断开。
+
+### 帧格式与心跳
+
+每条事件立即 flush：
+
+```text
+id: <seq>
+event: <type>
+data: <json>
+
+```
+
+- `id` 是进程内事件序号，从 1 开始单调递增，重启归零，用于 `Last-Event-ID` 续传。
+- `data` 是单行紧凑 JSON。
+- 心跳：空闲时每 15 秒发送 SSE 注释帧 `: ping\n\n` 并 flush；注释帧不带 `id`、`event`、`data`。心跳间隔固定，不提供配置项或启动参数。
+- `resync` 是服务端控制事件，同样带 `id` 与 `data`（见下）。
+
+### 事件类型与 payload
+
+payload 的 JSON 形状与 REST 资源对象一致，可直接复用客户端类型。
+
+| 事件 | 触发 | payload |
+|---|---|---|
+| `host.created` / `host.updated` | 主机创建/更新成功；`POST /api/profiles/{id}/test` 确认并固定主机指纹时也会发 `host.updated` | Host 对象（同 `GET /api/hosts` 元素） |
+| `host.deleted` | 主机删除成功 | `{"id":"host_..."}`；随主机删除的 Profile 不单独广播，前端据 `host_id` 移除或重拉快照 |
+| `credential.created` / `credential.updated` | 凭据创建/更新成功 | Credential 对象（不含秘密） |
+| `credential.deleted` | 凭据删除成功 | `{"id":"cred_..."}` |
+| `profile.created` / `profile.updated` | 连接身份创建/更新成功 | Profile 对象 |
+| `profile.deleted` | 连接身份删除成功 | `{"id":"prof_..."}` |
+| `settings.updated` | `PUT /api/settings` 成功（没有字段变化时也会广播） | 设置视图，同 `GET /api/settings` |
+| `autostart.updated` | `PUT /api/autostart` 成功 | 自启动状态，同 `GET /api/autostart` |
+| `terminal.created` | 终端创建并持久化成功（启动握手完成后） | Terminal 对象，状态 `idle` |
+| `terminal.updated` | 任务开始/完成引起的 `running`/`idle` 变化；连接断开 `disconnected` | Terminal 对象（含实时 `current_task_id`、`last_error` 等） |
+| `terminal.deleted` | 终端关闭：手动关闭、空闲回收、关闭时断线，或关闭仅存在于数据库的已断开终端 | `{"id":"term_..."}`；该终端转为 `closed`，历史记录仍保留在 `GET /api/terminals` |
+| `task.created` | 新任务行创建（状态 `queued`） | Task 对象 |
+| `task.updated` | 任务状态流转：`running`、`rejected`、`awaiting_approval`、`failed`、`succeeded`、`unknown`、`cancelled` | Task 对象（与 `GET /api/tasks/{id}` 一致，终态含 `exit_code`/`finished_at`/`error`/`output_truncated`） |
+| `task.output` | 运行中的任务产生新输出（按批次合并，见下） | `{"task_id","offset","data","next_offset"}` |
+| `audit.created` | 任意审计记录写入成功后 | AuditEntry（同 `GET /api/audit` 元素，不含秘密） |
+| `resync` | 见「续传与 `resync`」 | `{"reason":"..."}` |
+
+补充语义：
+
+- 幂等重放（`POST /api/tasks` 携带相同 `request_id` 且负载一致，返回已有任务）不重新广播 `task.created`；已有任务后续的真实状态变化仍正常广播。
+- `POST /api/tasks/{id}/interrupt` 只发送 Ctrl-C，不产生 `task.updated`，只写审计 `task.interrupted`（以 `audit.created` 推送）；真实结果由后续 `task.updated` 广播。
+- 策略拒绝/挂起会先广播 `task.created`（`queued`），再广播 `task.updated`（`rejected` / `awaiting_approval`）；策略求值失败或输出文件创建失败对应 `task.updated` 的 `failed`。
+- 后台异步变化（任务完成、断线、空闲回收、输出）与 REST/MCP 触发的操作使用同一事件源；MCP 的终端与任务操作同样广播事件。
+- 事件按状态变化发生顺序广播；跨协程的先后以 `id` 递增为准。
+- 事件流包含与 REST 相同的数据范围，凭据事件绝不包含密码、私钥或口令。
+
+#### `task.output` 语义
+
+```json
+{
+  "task_id": "task_...",
+  "offset": 0,
+  "data": "命令输出文本",
+  "next_offset": 21
+}
+```
+
+- `offset` 与 `next_offset` 是输出文件中的**字节**位置，与 `GET /api/tasks/{id}/output` 的字节游标一致；`next_offset = offset + len(data)`（按 UTF-8 字节计）。
+- 同一任务的连续 `task.output` 首尾相接：上一条的 `next_offset` 等于下一条的 `offset`，从 0 开始。
+- `data` 使用与输出读取相同的 UTF-8 边界处理：批次边界的尾部未完整字符留到下一条事件，不会在事件边界切开一个字符；只有任务结束时仍未完整的字节会在最终事件中原样发出（与输出读取在文件末尾的行为一致）。
+- 事件是批量的：输出泵累积字节后约每 75 毫秒 flush 一次，单条事件最多 32 KiB 原始字节（超出时切片并在 rune 边界对齐），任务结束时 flush 剩余字节。合并与节流不改变输出文件内容、写入顺序、上限与截断语义。
+- 只发送实际写入输出文件的字节；达到单任务输出上限后不再有新字节，也不会发送虚假增量，截断由 `task.updated` 的 `output_truncated` 和审计 `task.output_truncated` 体现。
+- 前端按 `offset` 续接/去重；本地游标与事件 `offset` 不一致或收到 `resync` 时，应改用 REST 读取输出。
+
+### 续传：`Last-Event-ID` 与 `resync`
+
+服务端在环形缓冲中保留最近 1024 条事件（进程内；重启后序号归零、缓冲清空）。
+
+- 请求带 `Last-Event-ID: <seq>`（头名匹配大小写不敏感）时：
+  - 若该游标仍可续传（不早于最老缓冲事件的前一条，且不大于当前最新序号），按序补发其后的事件再转入实时推送；等于最新序号时只转入实时推送。
+  - 若该游标已被淘汰、领先于当前最新序号（例如服务重启后客户端仍带旧 ID），或头值不是合法的无符号整数，先发送一条 `resync` 事件，再转入实时推送。
+- 不带 `Last-Event-ID`（或值为空）：不补发历史，直接实时订阅；前端首屏自行通过 REST 拉取快照。
+- `resync` 事件：
+
+```text
+id: <seq>
+event: resync
+data: {"reason":"last_event_id_stale"}
+```
+
+`reason` 取值：
+
+| reason | 含义 |
+|---|---|
+| `last_event_id_stale` | `Last-Event-ID` 已被环形缓冲淘汰或领先于服务端当前序号。 |
+| `invalid_last_event_id` | `Last-Event-ID` 不是合法的无符号整数。 |
+| `subscriber_lagged` | 订阅者消费过慢，服务端队列溢出并丢弃了中间排队的已发送范围；广播方不会被阻塞。 |
+
+`resync` 的 `id` 是新游标：其后每条事件的 `id` 都大于它。收到 `resync` 后前端必须重新拉取相关 REST 快照（列表/详情/输出），再继续应用后续事件；不要把 `resync` 当作某个资源的更新。
+
+- 客户端断开、请求取消或服务关闭时服务端会退订并退出；事件中心对慢客户端只做非阻塞投递，不会拖慢 SSH 输出泵、配置写接口或其它订阅者。
 
 ## 错误码
 

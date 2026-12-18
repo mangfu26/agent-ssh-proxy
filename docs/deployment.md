@@ -47,11 +47,11 @@ bash scripts/build.sh --skip-frontend
 指定版本号（写入启动横幅与 `/healthz`，发版流水线使用）：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -AllPlatforms -SkipFrontend -Version 0.2.0
+powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -AllPlatforms -SkipFrontend -Version 0.3.0
 ```
 
 ```bash
-bash scripts/build.sh --all --skip-frontend --version 0.2.0
+bash scripts/build.sh --all --skip-frontend --version 0.3.0
 ```
 
 不传 `-Version` / `--version` 时，构建直接使用 `internal/core/types.go` 中的 `core.Version`；传入时在 ldflags `-s -w` 之后追加 `-X agent-ssh-proxy/internal/core.Version=<版本>` 覆盖该值。`core.Version` 必须保持为包级 `var`（linker 的 `-X` 只作用于变量）。
@@ -79,11 +79,11 @@ bash scripts/build.sh --all --skip-frontend --version 0.2.0
 
 1. **bump 版本并写发版说明**：把 `internal/core/types.go` 的 `core.Version` 改成新版本（不带 `v` 前缀），并在 [CHANGELOG.md](../CHANGELOG.md) 增加 `## [<版本>] - <日期>` 段落。
 2. **合入 main**：把上述改动提交并合入 `main`。
-3. **打 tag 并推送**：tag 名为 `v<版本>`（如 `v0.2.0`），指向 `main` 上包含该版本改动的提交：
+3. **打 tag 并推送**：tag 名为 `v<版本>`（如 `v0.3.0`），指向 `main` 上包含该版本改动的提交：
 
    ```bash
-   git tag v0.2.0
-   git push origin v0.2.0
+   git tag v0.3.0
+   git push origin v0.3.0
    ```
 
 4. **CI 校验**（任一失败都不会创建 Release）：
@@ -94,7 +94,7 @@ bash scripts/build.sh --all --skip-frontend --version 0.2.0
 5. **构建与测试**：安装 Go（版本取自 `go.mod`）与 Node.js 24，执行 `npm ci`、`npm run build`、`go test ./...`、`go vet ./...`，再用 `bash scripts/build.sh --all --skip-frontend --version <版本>` 交叉编译六平台（版本经 ldflags 注入）。产物文件名校验与本地构建一致：只能是 `agent-ssh-proxy` 或 `agent-ssh-proxy.exe`。
 6. **打包与发布**：把 `dist/<平台>-<架构>/` 逐平台压缩为 `agent-ssh-proxy-<平台>-<架构>.zip`（zip 内保留 `<平台>-<架构>/agent-ssh-proxy[.exe]` 目录结构），然后用 `gh release create` 创建 tag 对应的 GitHub Release：标题为 tag 名，正文为 changelog 段落，附件为六个 zip。
 
-版本号含 `-` 后缀（如 `v0.2.0-rc.1`）时发布为 prerelease（GitHub 标记为预发布，不会成为 `latest`）；否则为正式发布。
+版本号含 `-` 后缀（如 `v0.3.0-rc.1`）时发布为 prerelease（GitHub 标记为预发布，不会成为 `latest`）；否则为正式发布。
 
 **命名例外**：Release 附件 `agent-ssh-proxy-<平台>-<架构>.zip` 是唯一允许文件名携带平台/架构信息的地方，因为附件必须可区分平台。构建产物与其它打包文件仍遵循上面的命名契约，不带平台或版本后缀。
 
@@ -105,8 +105,17 @@ bash scripts/build.sh --all --skip-frontend --version 0.2.0
 | `--listen` | `127.0.0.1:8080` | HTTP 监听地址（REST、MCP、Web 共用）。 |
 | `--data-dir` | 系统标准配置目录下的 `agent-ssh-proxy` | 数据目录，保存数据库、令牌、主密钥和任务输出；显式传入时以该路径为准。 |
 | `--allow-remote` | `false` | 允许监听非回环地址。 |
+| `--version` | `false` | 打印版本（`agent-ssh-proxy <版本>`，版本来自 `core.Version`）后退出，不启动服务、不创建或修改任何文件。 |
+| `--print-token` | `false` | 读取并校验数据目录中已有的 `api_token`，仅把访问令牌（管理员令牌）打印到标准输出后退出；只读，不启动服务、不打开数据库、不创建或修改任何文件。 |
+| `--help` | — | 打印中文帮助后退出（`-h` 走同一用法）。 |
 
-Go 的 `flag` 包同时接受单横线和双横线写法（`-listen` 与 `--listen` 等价）。开启登录自启动时，显式传入的启动参数会写入注册命令（见下文「自启动」）。
+帮助信息为简体中文，所有参数统一以双横线展示（`--listen`、`--data-dir`、`--allow-remote`、`--version`、`--print-token`、`--help`）；Go 的 `flag` 包同时接受单横线和双横线写法（`-listen` 与 `--listen` 等价）。`--help` 与 `-h` 输出到标准输出并以退出码 0 结束；未知参数或非法值在标准错误输出错误提示与中文用法，并以非零退出码结束。开启登录自启动时，显式传入的启动参数会写入注册命令（见下文「自启动」）。
+
+退出动作（不启动服务）：
+
+- 处理顺序：`--help` 由参数解析最先处理；其余同时给出时 `--version` 优先于 `--print-token`；都未指定时才启动服务。
+- `--version` 向标准输出打印单行 `agent-ssh-proxy <版本>` 后退出 0，不创建数据目录、令牌或密钥等任何文件。
+- `--print-token` 向标准输出打印一行访问令牌（仅令牌字符串）后退出 0，支持与 `--data-dir` 组合，例如 `agent-ssh-proxy --data-dir ./data --print-token`，可重复执行，服务运行时也可执行（只读）。它只读取并校验数据目录中已有的 `api_token`（长度不少于 32 个字符且不含空白，与启动校验规则相同），不调用创建逻辑、不创建或修改任何文件或目录；数据目录或令牌不存在、或令牌文件损坏（过短、含空白、不可读）时在标准错误输出中文错误并以非零退出码结束，不会创建新令牌，也绝不覆盖损坏文件；错误信息不回显令牌内容。输出的令牌拥有完整管理权限，注意终端历史与日志泄露风险（见 [security.md](security.md)）。
 
 省略 `--data-dir` 时使用 Go `os.UserConfigDir` 返回的系统标准配置目录：
 
@@ -118,7 +127,7 @@ Go 的 `flag` 包同时接受单横线和双横线写法（`-listen` 与 `--list
 
 首次启动自动创建该目录；目录已存在时直接使用。需要把数据放在其它位置（例如部署到 `/var/lib/agent-ssh-proxy` 或沿用已有的 `./data`）时，显式传入 `--data-dir`，或把整个目录迁移到新位置。
 
-启动时会：
+实际启动服务时会（`--help`、`--version`、`--print-token` 在此之前已按上节处理并退出）：
 
 1. 校验 `--listen`；主机不是 `127.0.0.1`、`::1`、`localhost` 等回环地址且未传 `--allow-remote` 时拒绝启动。
 2. 创建数据目录（已存在则直接使用），权限 `0700`（POSIX 语义；Windows 上见 [security.md](security.md)）。
@@ -203,12 +212,26 @@ ssh -N -L 8080:127.0.0.1:8080 user@server
 代理必须：
 
 - 保留原始 `Host`（例如 Nginx `proxy_set_header Host $http_host;`，保留非默认端口）。服务用 `Host` 与浏览器 `Origin` 做同源比较；把 `Host` 改成 `127.0.0.1:8080` 会导致 `403 origin_forbidden`。
-- 转发 `Authorization` 头。
+- 转发 `Authorization` 与 `Last-Event-ID` 请求头（代理默认透传，不要剥离）。
 - 不缓存 API 响应。
+- 对 `GET /api/events`（SSE 长连接）关闭响应缓冲与压缩，并设置足够长的读超时：事件帧必须在下发时立即到达浏览器，缓冲或压缩会攒批延迟甚至长时间不下发。服务端响应已带 `X-Accel-Buffering: no`，仍建议为 `/api/events` 单独配置 `proxy_buffering off` 与 `gzip off`；读超时应明显大于 15 秒心跳间隔（例如 1 小时或更长）。
+- Caddy 等默认逐帧流式转发的代理可直接使用；请避免为 `/api/events` 启用会缓冲的编码/压缩，并确认空闲超时不会在 15 秒心跳前断开连接。
 
 Nginx 片段：
 
 ```nginx
+location = /api/events {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_buffering off;
+    proxy_cache off;
+    gzip off;
+    proxy_read_timeout 3600s;
+}
+
 location / {
     proxy_pass http://127.0.0.1:8080;
     proxy_set_header Host $http_host;
@@ -248,6 +271,7 @@ Linux 的 `GET /api/autostart` 会同时检查 systemd 用户单元与 XDG 桌�
 
 - 未显式传入的参数不会写入注册，登录时按默认值生效；相对路径的 `--data-dir` 会被转换为绝对路径。
 - `--allow-remote` 只在显式传入且为真时写入；一旦写入，每次登录都会以该参数监听非回环地址，开启时审计事件会追加警告。
+- `--version`、`--print-token`、`--help` 属于退出动作，不会写入注册命令。
 - 访问令牌与主密钥不进注册命令，仍从数据目录读取。
 - 可执行文件位于系统临时目录（`os.TempDir()`，例如 `go run` 生成的临时二进制）时拒绝开启（`autostart_transient_executable`），避免登录时命令已消失。
 

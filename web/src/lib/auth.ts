@@ -2,6 +2,8 @@ import { ref } from 'vue'
 import { authBus, getToken, loadStoredToken, probeToken, setToken } from '../api/client'
 
 export const authed = ref(false)
+/** Bumped whenever the token is explicitly saved or cleared, so live connections can follow it. */
+export const authVersion = ref(0)
 
 export function syncAuthed(): void {
   authed.value = Boolean(getToken())
@@ -43,11 +45,13 @@ export function bootstrapAuth(): void {
 export function saveToken(value: string): void {
   setToken(value)
   syncAuthed()
+  authVersion.value += 1
 }
 
 export function forgetToken(): void {
   setToken(null)
   syncAuthed()
+  authVersion.value += 1
 }
 
 export async function connectWithToken(value: string): Promise<{ ok: boolean; message: string; status: number }> {

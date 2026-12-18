@@ -2,10 +2,14 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"flag"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"agent-ssh-proxy/internal/core"
 )
 
 func TestDefaultDataDirJoinsUserConfigDir(t *testing.T) {
@@ -23,6 +27,238 @@ func TestDefaultDataDirJoinsUserConfigDir(t *testing.T) {
 	}
 	if !filepath.IsAbs(dir) {
 		t.Fatalf("defaultDataDir = %q, want an absolute path", dir)
+	}
+}
+
+func TestUsageTextIsChineseAndDoubleDash(t *testing.T) {
+	var buf bytes.Buffer
+	writeUsage(&buf)
+	out := buf.String()
+	for _, want := range []string{
+		"用法: agent-ssh-proxy",
+		"--listen", "--data-dir", "--allow-remote", "--version", "--print-token", "--help",
+		"127.0.0.1:8080", "系统用户配置目录", "拒绝监听非回环地址", "管理员令牌",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("usage missing %q", want)
+		}
+	}
+	for _, bad := range []string{"Usage:", " -listen", " -data-dir", " -allow-remote", " -version", " -print-token", " -help"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("usage unexpectedly contains single-dash form %q", bad)
+		}
+	}
+	if !strings.ContainsFunc(out, func(r rune) bool { return r >= 0x4e00 && r <= 0x9fff }) {
+		t.Errorf("usage has no Chinese text")
+	}
+}
+
+func TestHelpGoesToStdoutAndExitsZero(t *testing.T) {
+	for _, arg := range []string{"--help", "-h"} {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{arg}, &stdout, &stderr); code != 0 {
+			t.Fatalf("%s exit code = %d, want 0 (stderr: %s)", arg, code, stderr.String())
+		}
+		if stderr.Len() != 0 {
+			t.Errorf("%s wrote to stderr: %q", arg, stderr.String())
+		}
+		out := stdout.String()
+		if !strings.Contains(out, "用法: agent-ssh-proxy") || !strings.Contains(out, "--print-token") {
+			t.Errorf("%s stdout does not look like the full usage text: %q", arg, out)
+		}
+		if strings.Contains(out, "Usage:") || strings.Contains(out, " -listen") {
+			t.Errorf("%s stdout contains English or single-dash usage: %q", arg, out)
+		}
+	}
+}
+
+func TestUnknownFlagReportsChineseErrorAndUsage(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"--no-such-flag"}, &stdout, &stderr); code == 0 {
+		t.Fatalf("unknown flag exit code = 0, want nonzero")
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("unknown flag wrote to stdout: %q", stdout.String())
+	}
+	errOut := stderr.String()
+	for _, want := range []string{"启动参数错误", "用法: agent-ssh-proxy", "--listen", "--print-token"} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("unknown flag stderr missing %q: %q", want, errOut)
+		}
+	}
+}
+
+func TestVersionPrintsVersionAndCreatesNoFiles(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "not-created")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"--data-dir", dir, "--version"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("--version exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	want := "agent-ssh-proxy " + core.Version + "\n"
+	if stdout.String() != want {
+		t.Fatalf("--version stdout = %q, want %q", stdout.String(), want)
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("--version wrote to stderr: %q", stderr.String())
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("--version created the data directory %q", dir)
+	}
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("--version created files in %q: %v", base, entries)
+	}
+}
+
+func TestVersionTakesPrecedenceOverPrintToken(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	dir := filepath.Join(t.TempDir(), "missing")
+	if code := run([]string{"--print-token", "--data-dir", dir, "--version"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("--version --print-token exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	if want := "agent-ssh-proxy " + core.Version + "\n"; stdout.String() != want {
+		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
+	}
+}
+
+func TestPrintTokenReadsExistingTokenWithoutTouchingFiles(t *testing.T) {
+	dir := t.TempDir()
+	token := strings.Repeat("a1", 32)
+	tokenPath := filepath.Join(dir, "api_token")
+	if err := os.WriteFile(tokenPath, []byte(token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(tokenPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, args := range [][]string{
+		{"--data-dir", dir, "--print-token"},
+		{"--print-token", "--data-dir", dir},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != 0 {
+			t.Fatalf("%v exit code = %d, want 0 (stderr: %s)", args, code, stderr.String())
+		}
+		if stdout.String() != token+"\n" {
+			t.Fatalf("%v stdout = %q, want the bare token line", args, stdout.String())
+		}
+		if stderr.Len() != 0 {
+			t.Errorf("%v wrote to stderr: %q", args, stderr.String())
+		}
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "api_token" {
+		t.Fatalf("--print-token changed directory entries: %v", entries)
+	}
+	content, err := os.ReadFile(tokenPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != token+"\n" {
+		t.Fatalf("--print-token modified api_token content: %q", string(content))
+	}
+	after, err := os.Stat(tokenPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+		t.Fatalf("--print-token modified api_token metadata: before=%v after=%v", before, after)
+	}
+}
+
+func TestPrintTokenMissingTokenFailsWithoutCreatingFiles(t *testing.T) {
+	t.Run("existing empty data dir", func(t *testing.T) {
+		dir := t.TempDir()
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"--data-dir", dir, "--print-token"}, &stdout, &stderr); code == 0 {
+			t.Fatalf("missing token exit code = 0, want nonzero")
+		}
+		if stdout.Len() != 0 {
+			t.Errorf("missing token wrote to stdout: %q", stdout.String())
+		}
+		errOut := stderr.String()
+		if !strings.Contains(errOut, "api_token") || !strings.Contains(errOut, "没有访问令牌") {
+			t.Errorf("missing token stderr = %q", errOut)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 0 {
+			t.Fatalf("--print-token created files in data dir: %v", entries)
+		}
+	})
+
+	t.Run("missing data dir", func(t *testing.T) {
+		base := t.TempDir()
+		dir := filepath.Join(base, "missing-data")
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"--data-dir", dir, "--print-token"}, &stdout, &stderr); code == 0 {
+			t.Fatalf("missing data dir exit code = 0, want nonzero")
+		}
+		if stdout.Len() != 0 {
+			t.Errorf("missing data dir wrote to stdout: %q", stdout.String())
+		}
+		if stderr.Len() == 0 {
+			t.Errorf("missing data dir produced no error message")
+		}
+		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("--print-token created the data directory %q", dir)
+		}
+	})
+}
+
+func TestPrintTokenRejectsCorruptTokenWithoutOverwriting(t *testing.T) {
+	cases := map[string]string{
+		"too short":  "short-secret\n",
+		"whitespace": strings.Repeat("a", 40) + " " + strings.Repeat("b", 23) + "\n",
+	}
+	for name, content := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			tokenPath := filepath.Join(dir, "api_token")
+			if err := os.WriteFile(tokenPath, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var stdout, stderr bytes.Buffer
+			if code := run([]string{"--data-dir", dir, "--print-token"}, &stdout, &stderr); code == 0 {
+				t.Fatalf("corrupt token exit code = 0, want nonzero")
+			}
+			if stdout.Len() != 0 {
+				t.Errorf("corrupt token wrote to stdout: %q", stdout.String())
+			}
+			errOut := stderr.String()
+			if errOut == "" {
+				t.Errorf("corrupt token produced no error message")
+			}
+			if strings.Contains(errOut, "short-secret") || strings.Contains(errOut, strings.Repeat("a", 8)) {
+				t.Errorf("error message echoed token content: %q", errOut)
+			}
+			got, err := os.ReadFile(tokenPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != content {
+				t.Fatalf("corrupt api_token was modified: %q", string(got))
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 1 || entries[0].Name() != "api_token" {
+				t.Fatalf("--print-token changed directory entries: %v", entries)
+			}
+		})
 	}
 }
 
@@ -97,6 +333,26 @@ func TestExplicitAutostartArgs(t *testing.T) {
 	args, err = explicitAutostartArgs(fs, cfg)
 	if err != nil || len(args) != 0 {
 		t.Fatalf("--allow-remote=false args = %v, %v; want none", args, err)
+	}
+
+	// Exit-only flags (--version, --print-token) are never persisted.
+	fs = flag.NewFlagSet("actions", flag.ContinueOnError)
+	cfg = registerFlags(fs, "ignored-default")
+	if err := fs.Parse([]string{"--version", "--print-token", "--listen", "127.0.0.1:19091"}); err != nil {
+		t.Fatalf("parse actions: %v", err)
+	}
+	args, err = explicitAutostartArgs(fs, cfg)
+	if err != nil {
+		t.Fatalf("actions args: %v", err)
+	}
+	want = []string{"--listen", "127.0.0.1:19091"}
+	if len(args) != len(want) {
+		t.Fatalf("actions args = %v, want %v", args, want)
+	}
+	for i := range want {
+		if args[i] != want[i] {
+			t.Fatalf("actions args = %v, want %v", args, want)
+		}
 	}
 }
 

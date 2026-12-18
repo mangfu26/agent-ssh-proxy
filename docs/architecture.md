@@ -4,17 +4,18 @@
 
 ## 定位与总览
 
-Agent SSH Proxy 是一个单二进制服务：同一进程内提供 REST API、内嵌的中文 Web 管理台和 MCP（Model Context Protocol，模型上下文协议）端点，并直接使用 Go SSH 库连接远端 Linux 主机。HTTP 与 MCP 共用同一套终端与任务内核。
+Agent SSH Proxy 是一个单二进制服务：同一进程内提供 REST API、SSE 事件流、内嵌的中文 Web 管理台和 MCP（Model Context Protocol，模型上下文协议）端点，并直接使用 Go SSH 库连接远端 Linux 主机。HTTP 与 MCP 共用同一套终端与任务内核。
 
 ```text
-浏览器（Vue 管理台） ── REST / 静态资源 ─┐
-Agent（MCP 客户端） ── /mcp ─────────────┴─ internal/httpapi ─┬─ internal/sshx ── SSH ── 远端 PTY / 持续 Shell
-                                                              ├─ internal/store ── SQLite
-                                                              ├─ internal/secret ── 主密钥加密
-                                                              └─ internal/autostart ── 操作系统登录自启动注册
+浏览器（Vue 管理台） ── REST / SSE / 静态资源 ─┐
+Agent（MCP 客户端） ── /mcp ───────────────────┴─ internal/httpapi ─┬─ internal/sshx ── SSH ── 远端 PTY / 持续 Shell
+                                                                    ├─ internal/store ── SQLite
+                                                                    ├─ internal/events ── 进程内事件中心
+                                                                    ├─ internal/secret ── 主密钥加密
+                                                                    └─ internal/autostart ── 操作系统登录自启动注册
 ```
 
-MCP 端点挂在 HTTP 层之下，复用同一套 Bearer 令牌与同源检查；MCP 工具直接调用 `sshx.Manager` 和 `store.Store`，不经过 REST 路由。
+MCP 端点挂在 HTTP 层之下，复用同一套 Bearer 令牌与同源检查；MCP 工具直接调用 `sshx.Manager` 和 `store.Store`，不经过 REST 路由。REST 写操作、SSH 状态变化与审计写入都会向事件中心发布事件，浏览器通过 `GET /api/events`（SSE）接收增量通知；完整状态仍从 REST 读取。
 
 ## 分层与模块
 
@@ -22,18 +23,38 @@ MCP 端点挂在 HTTP 层之下，复用同一套 Bearer 令牌与同源检查�
 |---|---|
 | `cmd/agent-ssh-proxy` | 程序装配：解析启动参数、加载或创建访问令牌与主密钥、打开数据库、恢复上次运行状态、构造 `sshx.Manager`、自启动控制器与 `httpapi.Server`、注册 MCP 处理器、监听端口并处理退出信号。 |
 | `internal/core` | 领域类型与常量：`Host`、`Credential`、`Profile`、`Terminal`、`Task`、`AuditEntry`、`Settings`、`OutputChunk`，终端/任务状态常量，`APIError` 与错误构造函数，版本号与时间格式。该包不进行 I/O。 |
-| `internal/httpapi` | REST 路由、Bearer 鉴权、同源检查、JSON 编解码与错误渲染、嵌入前端静态资源、配置写锁包装。 |
+| `internal/httpapi` | REST 路由、`GET /api/events` SSE 事件流、Bearer 鉴权、同源检查、JSON 编解码与错误渲染、嵌入前端静态资源、配置写锁包装。 |
 | `internal/autostart` | 当前用户登录自启动的检查、开启与关闭：按平台读写操作系统注册（Windows Run 键、macOS LaunchAgent、Linux systemd 用户单元或 XDG autostart 桌面项），渲染注册命令并检测 `stale`。不读写数据库，操作系统注册是唯一事实来源。 |
 | `internal/mcpserver` | 基于官方 Go SDK 的 MCP Streamable HTTP 处理器，注册 9 个工具，调用 `store` 与 `sshx.Manager`。 |
-| `internal/sshx` | SSH 连接与鉴权、主机指纹回调、持续 Shell 会话、帧解析、任务执行与状态机、输出文件写入与读取、空闲回收、配置锁。 |
-| `internal/store` | SQLite 持久化（`modernc.org/sqlite`，纯 Go）、表结构与索引、CRUD、任务幂等、重启恢复。 |
+| `internal/sshx` | SSH 连接与鉴权、主机指纹回调、持续 Shell 会话、帧解析、任务执行与状态机、输出文件写入与读取、空闲回收、配置锁；在状态收敛点广播终端、任务与输出事件。 |
+| `internal/events` | 进程内事件中心：单调递增序号、最近事件环形缓冲、非阻塞广播与有界订阅队列、慢订阅者 lagged 标记、`Close` 唤醒订阅者。不进行 I/O，不依赖其他内部包。 |
+| `internal/store` | SQLite 持久化（`modernc.org/sqlite`，纯 Go）、表结构与索引、CRUD、任务幂等、重启恢复；审计写入成功后广播 `audit.created`。 |
 | `internal/secret` | AES-256-GCM 凭据加解密封装 `Box`。 |
 | `internal/web` | 通过 `go:embed` 把 `web` 的构建产物嵌入二进制，并提供以 `index.html` 为根的 `fs.FS`。 |
-| `web` | Vue 3 + TypeScript + Vite 源码，构建输出到 `internal/web/dist`。 |
+| `web` | Vue 3 + TypeScript + Vite 源码（REST 客户端与 SSE 实时订阅），构建输出到 `internal/web/dist`。 |
 
-依赖方向自上而下：`httpapi` 与 `mcpserver` 依赖 `sshx`、`store`、`core`；`httpapi` 另依赖 `autostart`；`sshx` 依赖 `store`、`secret`、`core`；`store` 依赖 `core`；`autostart` 与 `core` 是叶子包，不依赖其他内部包（`autostart` 只额外使用标准库与 Windows 注册表所需的 `golang.org/x/sys/windows/registry`）。
+依赖方向自上而下：`httpapi` 与 `mcpserver` 依赖 `sshx`、`store`、`core`；`httpapi` 另依赖 `autostart` 与 `events`；`sshx` 依赖 `store`、`secret`、`core`、`events`；`store` 依赖 `core`、`events`；`events`、`autostart` 与 `core` 是叶子包，不依赖其他内部包（`autostart` 只额外使用标准库与 Windows 注册表所需的 `golang.org/x/sys/windows/registry`）。
 
-启动装配顺序见 `cmd/agent-ssh-proxy/main.go`：校验监听地址 → 构造自启动控制器（可执行文件绝对路径 + 显式传入的启动参数）→ 创建数据目录 → 加载令牌与主密钥 → 打开数据库并迁移 → 恢复上次终端/任务状态 → 构造 Manager 与 HTTP Server → 监听并打印管理链接。自启动控制器构造失败时只记录警告并降级为“不支持自启动”，不阻止服务启动。
+启动装配顺序见 `cmd/agent-ssh-proxy/main.go`：校验监听地址 → 构造自启动控制器（可执行文件绝对路径 + 显式传入的启动参数）→ 创建数据目录 → 加载令牌与主密钥 → 打开数据库并迁移 → 恢复上次终端/任务状态 → 创建事件中心并装配到 Store、Manager 与 HTTP Server → 监听并打印管理链接。自启动控制器构造失败时只记录警告并降级为“不支持自启动”，不阻止服务启动。优雅关闭时先关闭事件中心（唤醒并结束所有 SSE 连接），再关闭 HTTP 服务器与终端管理器。
+
+## 事件中心与实时推送
+
+- `internal/events` 的 `Hub` 为每条事件分配进程内单调递增的 `seq`（从 1 开始，重启归零），写入最近 1024 条的环形缓冲，并做 JSON 编码。`Publish` 只做编码、入环和非阻塞投递，绝不在发布方等待订阅者。
+- 每个订阅者有独立的有界队列与唤醒信号；队列溢出时丢弃排队事件、记录 `lagged` 与溢出事件序号，由 SSE 处理器先发送 `resync` 事件（`id` 为溢出事件序号，其后事件 `id` 都更大）再继续推送。`Hub.Close` 幂等地关闭 `done` 并唤醒所有订阅者；关闭后的发布被丢弃。
+- 事件源与触发点：
+  - `internal/httpapi`：主机、凭据、Profile 的创建/更新/删除，设置更新与自启动开关在写库成功后广播对应资源事件（`host.deleted` 等删除事件 payload 为 `{"id"}`）；`Manager.TestProfile` 固定主机指纹后广播 `host.updated`。
+  - `internal/sshx`：在状态收敛点广播——`CreateTerminal` 广播 `terminal.created`；`StartTask` 广播 `task.created`（`queued`）与切换 `running` 的 `task.updated`、`terminal.updated`；策略拒绝/挂起/失败后广播 `task.updated`；`finishCurrent` 广播任务终态 `task.updated` 与回到 `idle` 的 `terminal.updated`；`onSessionEnd` 广播 `disconnected` 的 `terminal.updated` 或关闭的 `terminal.deleted`；`CloseTerminal` 对数据库终端的关闭广播 `terminal.deleted`。
+  - 输出泵：`taskExec.WriteOutput` 在正常写文件后把已写字节追加到内存批次；约每 75 毫秒或累积满 32 KiB 时发布 `task.output`（按 UTF-8 rune 边界裁剪，未完整 rune 留到下次），任务结束时 flush 剩余字节；达到输出上限后不再有字节写入，因此不会产生虚假增量。合并只影响事件，不改变输出文件字节、顺序、上限与截断。
+  - 审计：`store.AddAudit` 成功写入并回填 ID/时间后广播 `audit.created`，覆盖 `httpapi` 与 `sshx` 的全部审计来源且每条只发一次；写入失败仍返回原错误且不广播。
+- 事件类型清单、payload 形状与 SSE 帧/续传契约见 [api.md](api.md)。
+
+管理台（`web/`）的数据流：
+
+- 页面进入、筛选变化与手动刷新通过 REST 拉取快照；写操作仍走 REST，成功后由服务端事件回推。
+- 登录后只建立一条 `GET /api/events` 连接（`fetch` + `ReadableStream`，Bearer 令牌与 `Last-Event-ID` 放在请求头，不使用 `EventSource`）；各页面按事件类型把 payload 合并进本地列表与详情状态，删除事件按 `id` 移除或改为 `closed`。
+- 连接断开按指数退避自动重连；服务端补发缓冲事件或发 `resync`。前端收到 `resync`（或重连成功但没有事件游标可续传）时重新拉取当前页面相关的 REST 快照，再继续应用后续事件；事件与加载并发时以重新拉取收敛。
+- 任务输出由 `task.output` 按字节偏移增量追加；本地游标与事件 `offset` 不连续（缺口/重叠）或收到 `resync`、任务终态时，用 REST 从本地游标补读。`OutputViewer` 保留最近 600K 字符的显示窗口，下载与分页仍走 REST，分页预算耗尽时用自续读队列完成剩余读取。
+- 连接状态（连接中、已连接、重连中、离线）驱动顶栏与侧栏提示；`/healthz` 只在启动和每次重连成功时调用以刷新版本信息。
 
 ## 实体模型
 

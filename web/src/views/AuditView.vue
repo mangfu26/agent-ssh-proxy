@@ -18,6 +18,7 @@ import type { AuditEntry, Host } from '../api/types'
 import { errorMessage } from '../lib/toast'
 import { auditTypeLabel } from '../lib/status'
 import { formatDateTime, relativeTime, shortId } from '../lib/format'
+import { useResync, useStreamEvent } from '../lib/realtime'
 
 const entries = ref<AuditEntry[]>([])
 const hosts = ref<Host[]>([])
@@ -54,25 +55,77 @@ function typeTone(type: string): string {
   return ''
 }
 
+function byCreatedAsc<T extends { id: string; created_at: string }>(a: T, b: T): number {
+  const diff = new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+  if (diff !== 0) return diff
+  return a.id.localeCompare(b.id)
+}
+
+function upsertHost(host: Host): void {
+  const next = hosts.value.filter((item) => item.id !== host.id)
+  next.push(host)
+  hosts.value = next.sort(byCreatedAsc)
+}
+
+function applyAuditEntry(entry: AuditEntry): void {
+  if (!entry || typeof entry.id !== 'number') return
+  if (hostFilter.value && entry.host_id !== hostFilter.value) return
+  if (entries.value.some((item) => item.id === entry.id)) return
+  entries.value = [entry, ...entries.value]
+    .sort((a, b) => b.id - a.id)
+    .slice(0, limit.value)
+}
+
+let eventEpoch = 0
+let pendingReload = false
+function markEvent(): void {
+  eventEpoch += 1
+}
+
 async function load(silent = false) {
-  if (refreshing.value) return
+  if (refreshing.value) {
+    pendingReload = true
+    return
+  }
   refreshing.value = true
   if (!silent) loading.value = true
   loadError.value = ''
+  const epochAtStart = eventEpoch
   try {
     const [audit, hostList] = await Promise.all([
       api.listAudit(limit.value, hostFilter.value || undefined),
       api.listHosts().catch(() => hosts.value),
     ])
     entries.value = audit
-    hosts.value = hostList
+    hosts.value = [...hostList].sort(byCreatedAsc)
   } catch (err) {
     loadError.value = errorMessage(err)
   } finally {
     loading.value = false
     refreshing.value = false
+    if (eventEpoch !== epochAtStart) pendingReload = true
+    if (pendingReload) {
+      pendingReload = false
+      void load(true)
+    }
   }
 }
+
+useStreamEvent<AuditEntry>('audit.created', (entry) => {
+  markEvent()
+  applyAuditEntry(entry)
+})
+useStreamEvent<Host>(['host.created', 'host.updated'], (host) => {
+  markEvent()
+  upsertHost(host)
+})
+useStreamEvent<{ id: string }>('host.deleted', (payload) => {
+  markEvent()
+  hosts.value = hosts.value.filter((host) => host.id !== payload.id)
+})
+useResync(() => {
+  void load(true)
+})
 
 function clearFilters() {
   hostFilter.value = ''

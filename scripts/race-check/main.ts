@@ -3,16 +3,19 @@
 // 最小控制面：
 //   window.viewer.set(taskId, active) / window.viewer.snapshot() -> { text, foot }
 //   window.dialog.reset(credential) / window.dialog.submissions
-// 所有 /api 请求都由 Playwright 路由 mock，因此不需要后端。
+// 输出等 /api 请求由 Playwright 路由 mock，/api/events 由挂具 Vite 中间件
+// 提供可控 SSE 流（window.events.emit 注入事件），因此不需要后端。
 import { createApp, h, nextTick, ref } from 'vue'
 import OutputViewer from '../../web/src/components/OutputViewer.vue'
 import CredentialDialog from '../../web/src/components/CredentialDialog.vue'
-import { setToken } from '../../web/src/api/client'
+import { saveToken } from '../../web/src/lib/auth'
+import { initRealtime, streamStatus } from '../../web/src/lib/realtime'
 import type { Credential, CredentialInput } from '../../web/src/api/types'
 import '../../web/src/styles/base.css'
 
 // 令牌仅用于通过 api/client.ts 的客户端前置校验；请求本身不会到达服务端。
-setToken('race-check-fixture')
+saveToken('race-check-fixture')
+initRealtime()
 
 const taskId = ref<string | null>(null)
 const active = ref(false)
@@ -87,4 +90,19 @@ const dialog = {
   },
 }
 
-Object.assign(window, { viewer, dialog })
+const events = {
+  get status(): string {
+    return streamStatus.value
+  },
+  async emit(event: string, data: unknown): Promise<unknown> {
+    const response = await fetch('/race-check/emit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ event, data }),
+    })
+    if (!response.ok) throw new Error(`emit ${event} failed: HTTP ${response.status}`)
+    return response.json()
+  },
+}
+
+Object.assign(window, { viewer, dialog, events })

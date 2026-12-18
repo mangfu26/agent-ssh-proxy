@@ -41,6 +41,11 @@ export default defineConfig({
     port: 5173,
     strictPort: false,
     proxy: {
+      // Vite's http-proxy streams responses as-is (no response buffering), so
+      // the SSE stream at /api/events is forwarded event-by-event. Do not add
+      // compression or buffering to this proxy: flushed frames must reach the
+      // browser immediately. Origin/Referer are rewritten on all /api requests
+      // so the backend's same-origin check accepts the dev page.
       '/api': { target: backend, changeOrigin: true, configure: rewriteOrigin },
       '/mcp': { target: backend, changeOrigin: true, configure: rewriteOrigin },
       '/healthz': { target: backend, changeOrigin: true, configure: rewriteOrigin },

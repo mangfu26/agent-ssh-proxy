@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   AlertTriangle,
@@ -30,7 +30,7 @@ import { confirmAction } from '../lib/dialogs'
 import { errorMessage, toast } from '../lib/toast'
 import { isTaskActive, taskStatusMeta } from '../lib/status'
 import { formatDateTime, formatDuration, relativeTime, shortId } from '../lib/format'
-import { usePolling } from '../composables/usePolling'
+import { useResync, useStreamEvent } from '../lib/realtime'
 
 const route = useRoute()
 
@@ -53,17 +53,33 @@ const timings = computed(() => [
   { label: '结束', value: task.value?.finished_at },
 ])
 
+let eventEpoch = 0
+let pendingReload = false
+function markEvent(): void {
+  eventEpoch += 1
+}
+
 async function load(silent = false) {
-  if (!taskId.value || refreshing.value) return
+  if (!taskId.value) return
+  if (refreshing.value) {
+    pendingReload = true
+    return
+  }
   refreshing.value = true
   if (!silent) loading.value = true
   loadError.value = ''
+  const epochAtStart = eventEpoch
+  const requestedId = taskId.value
   try {
     const [taskResult, hostResult, terminalResult] = await Promise.allSettled([
-      api.getTask(taskId.value),
+      api.getTask(requestedId),
       api.listHosts(),
       api.listTerminals(),
     ])
+    if (taskId.value !== requestedId) {
+      pendingReload = true
+      return
+    }
     if (taskResult.status === 'fulfilled') {
       task.value = taskResult.value
       notFound.value = false
@@ -86,8 +102,25 @@ async function load(silent = false) {
   } finally {
     loading.value = false
     refreshing.value = false
+    if (eventEpoch !== epochAtStart) pendingReload = true
+    if (taskId.value !== requestedId) pendingReload = true
+    if (pendingReload) {
+      pendingReload = false
+      void load(true)
+    }
   }
 }
+
+watch(taskId, (value, previous) => {
+  if (!value || value === previous) return
+  task.value = null
+  host.value = null
+  terminal.value = null
+  notFound.value = false
+  loadError.value = ''
+  loading.value = true
+  void load()
+})
 
 async function interrupt() {
   if (!task.value || interrupting.value) return
@@ -111,18 +144,39 @@ async function interrupt() {
   }
 }
 
-const polling = usePolling(
-  async () => {
-    if (!taskId.value || notFound.value) return
-    if (task.value && !isTaskActive(task.value.status)) return
-    await load(true)
-  },
-  { interval: 3000 },
-)
+useStreamEvent<Task>(['task.created', 'task.updated'], (payload) => {
+  if (!taskId.value || payload.id !== taskId.value) return
+  markEvent()
+  task.value = payload
+  notFound.value = false
+  loadError.value = ''
+})
+useStreamEvent<Host>(['host.created', 'host.updated'], (payload) => {
+  if (!task.value || payload.id !== task.value.host_id) return
+  markEvent()
+  host.value = payload
+})
+useStreamEvent<{ id: string }>('host.deleted', (payload) => {
+  if (!task.value || payload.id !== task.value.host_id) return
+  markEvent()
+  host.value = null
+})
+useStreamEvent<Terminal>(['terminal.created', 'terminal.updated'], (payload) => {
+  if (!task.value || payload.id !== task.value.terminal_id) return
+  markEvent()
+  terminal.value = payload
+})
+useStreamEvent<{ id: string }>('terminal.deleted', (payload) => {
+  if (!terminal.value || payload.id !== terminal.value.id) return
+  markEvent()
+  terminal.value = { ...terminal.value, status: 'closed' }
+})
+useResync(() => {
+  void load(true)
+})
 
 onMounted(async () => {
   await load()
-  polling.start()
 })
 </script>
 

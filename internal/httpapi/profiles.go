@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"agent-ssh-proxy/internal/core"
+	"agent-ssh-proxy/internal/events"
 )
 
 type profileInput struct {
@@ -74,6 +75,7 @@ func (s *Server) handleCreateProfile(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	s.publish(events.TypeProfileCreated, profile)
 	s.audit("profile.created", "web", profile.HostID, "", "", "profile "+profile.Name+" created")
 	writeJSON(w, http.StatusCreated, profile)
 }
@@ -117,6 +119,7 @@ func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, mapStoreErr(err, "profile"))
 		return
 	}
+	s.publish(events.TypeProfileUpdated, profile)
 	s.audit("profile.updated", "web", profile.HostID, "", "", "profile "+profile.Name+" updated")
 	writeJSON(w, http.StatusOK, profile)
 }
@@ -136,6 +139,7 @@ func (s *Server) handleDeleteProfile(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, mapStoreErr(err, "profile"))
 		return
 	}
+	s.publish(events.TypeProfileDeleted, events.IDPayload{ID: id})
 	s.audit("profile.deleted", "web", profile.HostID, "", "", "profile "+profile.Name+" deleted")
 	w.WriteHeader(http.StatusNoContent)
 }
