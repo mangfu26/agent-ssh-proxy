@@ -6,7 +6,7 @@
 
 - Windows amd64，Go 1.27.1，Node.js 24.18.0，npm 11.18.0。
 - 构建脚本固定 `CGO_ENABLED=0`。
-- 浏览器检查使用独立的 Microsoft Edge 无头实例，不复用个人浏览器会话。
+- 界面外观与交互验收通过直接操作真实可见的 Microsoft Edge 浏览器窗口完成（独立临时数据目录的服务实例与独立标签页）。
 
 ## 当前状态
 
@@ -14,27 +14,27 @@
 |---|---|
 | `go test ./... -count=1` | 通过（`cmd`、`autostart`、`events`、`httpapi`、`mcpserver`、`secret`、`sshx`、`store`）。 |
 | `go vet ./...` | 无诊断。 |
-| 事件中心、SSE 端点与管理台实时接入（`internal/events`、`GET /api/events`、`web/src/api/events.ts`） | Go 测试通过：序号/环形缓冲续传/慢订阅 lagged/resync/关闭唤醒、SSE 鉴权与同源/响应头/配置事件/`Last-Event-ID` 补发与 resync/心跳/并发断开退订、终端任务输出审计事件源。前端通过 `fetch` + `ReadableStream` 接入单例 SSE，页面去掉周期轮询；HTTP 冒烟（34 项）、UI 冒烟、15 项竞态检查与真实浏览器实时/重连检查通过。 |
+| 事件中心、SSE 端点与管理台实时接入（`internal/events`、`GET /api/events`、`web/src/api/events.ts`） | Go 测试通过：序号/环形缓冲续传/慢订阅 lagged/resync/关闭唤醒、SSE 鉴权与同源/响应头/配置事件/`Last-Event-ID` 补发与 resync/心跳/并发断开退订、终端任务输出审计事件源。前端通过 `fetch` + `ReadableStream` 接入单例 SSE，页面去掉周期轮询；HTTP 冒烟（34 项）本次复跑通过；真实浏览器实时/重连检查已有通过记录（SSE 客户端与订阅模块未改动）。 |
 | 跨平台 `go vet` 与 `internal/autostart` 测试编译（`GOOS=linux`、`GOOS=darwin`） | 通过：两个目标平台 `go vet ./...` 无诊断，`go test -c ./internal/autostart` 编译成功。 |
-| `go build ./...` 与前端 `npm run build`（含 `vue-tsc --noEmit`） | 通过。 |
+| `go build ./...` 与前端 `npm run build`（含 `vue-tsc --noEmit`） | 通过（本次收尾构建重跑通过）。 |
+| Calm UI 外观与交互验收（直接操作可见浏览器，独立实例） | 通过：7 页暗/亮主题逐页检查无 `h1`/`.page-header`/`.eyebrow`、无页面级标题与副标题；主题与动效切换及持久化、侧栏折叠与窄屏抽屉、Dialog 规格与 Esc 关闭、900×680 与 390×844 视口无整页横向溢出、登录页与任务详情空态正常，正常页面控制台无错误；详见下文「Calm UI 外观与交互验收」。 |
+| 任务页分栏预览（直接操作可见浏览器，独立实例） | 通过：顶部独立工具条（进行中计数胶囊、刷新、新建终端）与筛选工具栏为两行；列表约 6/10 高度、预览约 4/10，预览内命令与输出约 2:3；默认选中最新任务，单击任务行切换预览并渲染输出；暗/亮主题、900×680 与 390×844 无整页横向溢出，控制台无错误；详见下文「任务页分栏预览验收」。 |
 | `go test ./internal/sshx ./internal/store -count=3` | 三轮通过，无 flake。 |
 | 六平台交叉编译（windows/linux/darwin × amd64/arm64） | 全部成功，产物为 `dist/<平台>-<架构>/agent-ssh-proxy[.exe]`。 |
 | 产物命名校验（release 流水线步骤的本地等价逻辑） | 通过：正确命名接受；平台后缀、版本号后缀、空产物均拒绝。该步骤只在 tag 发版流水线执行，已在 GitHub 实际运行通过。 |
-| 版本注入（`-ldflags -X agent-ssh-proxy/internal/core.Version=...`） | 通过：注入构建的启动横幅显示 `9.9.9-test`；不注入时显示 `core.Version` 的 `0.3.0`。`--version` 直接读取 `core.Version` 输出 `agent-ssh-proxy <版本>`。 |
-| 命令行只读动作（临时构建二进制实测，不覆盖 `dist/` 产物） | 通过：`--help` 与 `-h` 在 stdout 输出中文双横线用法并退出 0；`--version` 输出 `agent-ssh-proxy 0.3.0` 退出 0 且不创建 `--data-dir`；`--print-token --data-dir <已有令牌目录>` 仅输出令牌一行、退出 0 且目录无新增/修改文件；缺失数据目录报中文错误退出 1 且不创建目录；未知参数输出中文前缀与用法退出 1。 |
-| CHANGELOG 版本段落提取（`release.yml` 的 awk 逻辑） | 通过：`0.3.0` 段落提取非空并作为 Release 正文；不存在的版本提取为空。 |
+| 版本注入（`-ldflags -X agent-ssh-proxy/internal/core.Version=...`） | 通过：注入构建的启动横幅显示 `9.9.9-test`；不注入时启动横幅与 `/healthz` 显示 `core.Version` 的 `0.4.0`。`--version` 直接读取 `core.Version` 输出 `agent-ssh-proxy <版本>`。 |
+| 命令行只读动作（临时构建二进制实测，不覆盖 `dist/` 产物） | 通过：`--help` 与 `-h` 在 stdout 输出中文双横线用法并退出 0；`--version` 输出 `agent-ssh-proxy 0.4.0` 退出 0 且不创建 `--data-dir`；`--print-token --data-dir <已有令牌目录>` 仅输出令牌一行、退出 0 且目录无新增/修改文件；缺失数据目录报中文错误退出 1 且不创建目录；未知参数输出中文前缀与用法退出 1。 |
+| CHANGELOG 版本段落提取（`release.yml` 的 awk 逻辑） | 通过：`0.4.0` 段落提取非空并作为 Release 正文；不存在的版本提取为空。 |
 | GitHub Release 流水线整体 | 通过：`v0.3.0` 已在 GitHub 真实发版（commit `bc2383d`，运行 3m12s 成功）——tag 在 main 校验、版本一致性校验、CHANGELOG 段落提取、六平台构建（`--all`）、命名校验、逐平台 zip 内容校验、Release 创建全部通过；Release 正文为 CHANGELOG `0.3.0` 段落，附件为 6 个 `agent-ssh-proxy-<平台>-<架构>.zip`，标记为 Latest。 |
-| `scripts/smoke.mjs` | 34 项检查通过，含 SSE 鉴权、事件流响应头、REST 变更触发事件、`Last-Event-ID` 补发与 `resync`。 |
-| `scripts/ui-smoke.mjs` | 管理台 7 个页面、令牌 URL 清理、刷新保持认证、390px 窄屏、错误令牌、表单创建/编辑/删除均通过（真实后端 + SSE）。 |
-| 前端输出组件竞态检查（`scripts/race-check.mjs`，Playwright 路由 mock + Vite SSE 挂具，15 项） | 通过，15/15。 |
+| `scripts/smoke.mjs` | 34 项检查通过（本次在独立数据目录实例上复跑通过），含 SSE 鉴权、事件流响应头、REST 变更触发事件、`Last-Event-ID` 补发与 `resync`。 |
 | 管理台实时更新、重连与 `resync`（真实浏览器，独立数据目录实例） | 通过：REST 写入实时驱动主机、凭据、审计、设置页面更新与删除；设置草稿在外部更新时保持；未登录页面不连接 `/api/events`；服务重启后顶栏显示连接中断、自动重连恢复并经 `resync` 继续接收事件。 |
 | Go 服务入口测试 | 通过：回环地址判定、默认数据目录（`os.UserConfigDir` 拼接）、`--data-dir` 覆盖、令牌/主密钥复用、损坏秘密文件不被覆盖；中文帮助（双横线参数名、不出现单横线误展示、`--help`/`-h` 输出到 stdout 且退出码 0）、未知参数中文提示与用法并非零退出、`--version`（输出含 `core.Version`、不产生文件、优先于 `--print-token`）、`--print-token`（精确输出已有令牌且不创建/修改文件、与 `--data-dir` 组合、缺失令牌或数据目录报错且不创建、损坏令牌报错且不覆盖、错误不回显令牌内容）、`explicitAutostartArgs` 忽略退出类参数。 |
-| 运行时设置（`GET/PUT /api/settings`） | 通过：真实进程端到端部分更新、范围校验 400 `invalid_settings`、审计旧→新、重启后持久化；浏览器表单交互 8/8（渲染、保存、回显、越界拦截、恢复默认）。 |
+| 运行时设置（`GET/PUT /api/settings`） | 通过：真实进程端到端部分更新、范围校验 400 `invalid_settings`、审计旧→新、重启后持久化；浏览器设置页表单交互（保存、回显、越界拦截、恢复默认）已有 8/8 记录，本次未重跑交互；设置页渲染与响应式布局由可见浏览器直接验收覆盖。 |
 | 登录自启动（Windows 本机真实端到端） | 通过：独立数据目录实例 `PUT /api/autostart {"enabled":true}` → 只读检查 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `AgentSshProxy` 值与渲染命令一致 → 用注册命令实际隐藏窗口拉起服务且 `/healthz` 存活 → 按端口定位 PID 精确清理 → `PUT {"enabled":false}` → 注册表值删除、无残留。 |
 | 登录自启动（`go run` 临时二进制） | 通过：`go run` 实例 `GET /api/autostart` 返回 `200`、`supported: true`、`enabled: false`、`mechanism: windows-run-key`；`Enable` 拒绝临时目录可执行文件由 `internal/autostart` 单测覆盖（返回 `ErrTransientExe` 且不写注册）。 |
 | 真实注销/重启后的登录自启动 | **未运行**：未执行真实注销或重启后由操作系统触发的登录自启动。 |
 | macOS / Linux 真机自启动 | **未运行**：仅在对应 `GOOS` 下做了 `go vet` 与测试编译；真实 LaunchAgent / systemd 用户单元 / XDG autostart 未在真机运行。 |
-| 自启动卡片 UI 冒烟 | **自动化未覆盖**：`scripts/ui-smoke.mjs` 未检查自启动卡片交互；卡片已在 Windows 真实浏览器中手动视觉验证（渲染、开关往返、注册表写入与删除）。 |
+| 自启动卡片 UI | 未纳入自动化冒烟：卡片已在 Windows 真实浏览器中手动视觉验证（渲染、开关往返、注册表写入与删除）。 |
 | 真实 Linux OpenSSH 端到端 | **未运行**：本机 Docker 引擎不可达。 |
 | `go test -race` | **未运行**：环境无 cgo/gcc。 |
 
@@ -73,38 +73,37 @@ Go 测试覆盖（`internal/events`、`internal/httpapi`、`internal/sshx`、`in
 
 - 单例 SSE 客户端用 `fetch` + `ReadableStream` 读取 `/api/events`，解析跨块/CRLF/多行数据/心跳注释帧；重连带 `Last-Event-ID` 与指数退避；401 触发会话过期并停止重连；未登录不连接；`resync` 防抖后重新拉取当前页面 REST 快照；
 - `scripts/smoke.mjs`（34 项）覆盖 SSE 鉴权 401、事件流响应头、REST 变更触发实时事件与秘密不回显、`Last-Event-ID` 补发、陈旧/非法游标 `resync`；
-- `scripts/ui-smoke.mjs` 在真实后端与 SSE 连接下通过 7 页面加载、刷新保持认证、表单创建/编辑/删除与错误令牌流程；
-- `scripts/race-check.mjs`（15/15）用可控 Vite SSE 挂具驱动真实 `OutputViewer.vue`、`CredentialDialog.vue` 与 SSE 客户端，覆盖任务切换竞态、`task.output` 按字节游标追加与重复/重叠前缀裁剪、连续事件不触发多余 REST 补读、缺口触发 REST 补读、`task.updated` 终态触发在途请求后的最终补读、大输出超过单次分页预算后的自续读与 600K 窗口、下载锁定起始任务、私钥口令提交语义；
-- 真实浏览器（Edge 无头，独立数据目录实例）：REST 写入实时更新主机、凭据、审计与设置页面，删除事件移除条目，设置草稿不被外部事件覆盖；未登录页面不发起 `/api/events`；服务重启期间顶栏显示重连提示、服务恢复后自动重连并继续接收新事件。
+- 真实浏览器（独立数据目录实例）：REST 写入实时更新主机、凭据、审计与设置页面，删除事件移除条目，设置草稿不被外部事件覆盖；未登录页面不发起 `/api/events`；服务重启期间顶栏显示重连提示、服务恢复后自动重连并继续接收新事件。
 
 说明：`subscriber_lagged` 的真实慢客户端场景由 Go 测试覆盖（有界队列溢出后发 `resync`），浏览器端未单独构造慢消费者复现。
 
-### UI 冒烟覆盖
+### Calm UI 外观与交互验收（直接操作可见浏览器）
 
-`scripts/ui-smoke.mjs` 检查：
+构建后二进制使用独立临时数据目录与 `127.0.0.1:18080` 启动，通过 HTTP API 预置 2 个凭据、3 台主机、3 个连接身份；用真实可见的 Microsoft Edge 窗口打开 `http://127.0.0.1:18080/#token=<令牌>`，直接点击导航、按钮、输入框、主题/动效胶囊与弹窗。
 
-- `#token=` 引导登录并从地址栏移除令牌；
-- overview、hosts、credentials、terminals、tasks、audit、settings 七个页面可加载；
-- 通过真实表单创建/编辑凭据，编辑时不回显密码；
-- 创建主机与连接身份，刷新后仍保留；
-- 通过确认对话框删除 Profile、主机、凭据；
-- 刷新后仍保持认证；
-- 390px 宽度下页面不横向溢出；
-- 错误令牌回到登录页；
-- 页面无未捕获异常，正常 UI 请求（含持续建立的 `/api/events` 实时事件流）无 4xx/5xx。
+- `#token=` 引导登录后地址变为 `#/overview` 并移除地址栏令牌；默认 `data-theme="dark"`、`data-motion="full"`；暗色背景 `#0b0d11`、面板 `#12161d`。
+- 桌面窗口下暗色与亮色各逐页点击 7 个页面（概览、主机、凭据、终端、任务、审计、设置）：`h1`/`.page-header`/`.eyebrow` 数量均为 0，无页面级标题与副标题；顶栏面包屑为当前页面名；页面顶部为约 40px 的紧凑单行工具条（审计筛选条与窄屏工具条按需换行）；根元素无整页横向溢出；`.card`/`.panel`/`.stat-strip`/`.data-table` 计算样式 `box-shadow: none` 且无渐变；可见 `.btn-primary` 最多 1 个（审计页无 primary）；状态/计数/指纹均以文字加语义色胶囊显示。
+- 主题胶囊点击“亮”后切换为 `data-theme="light"` 并写入 `localStorage['asp.theme']`；亮色背景为 `rgb(244, 246, 248)`、面板白色；7 个页面全部复查无标题/无溢出/无投影。
+- 动效胶囊点击后 `data-motion="reduced"`、`localStorage['asp.motion']="reduced"`；再次点击恢复 `full`。
+- 侧栏：桌面点击折叠后宽度 188px → 52px、`localStorage['asp.sidebar-collapsed']="1"`，点击展开恢复 188px；900px 视口自动显示 52px 图标栏；390px 视口显示汉堡按钮，打开 220px 抽屉后点击“主机”完成跳转并自动关闭抽屉。
+- 弹窗：主机页“添加主机” `.modal-panel` 宽 392px（≤400px）、圆角 18px、模态投影、底栏按钮右对齐，打开时锁定 body 滚动，Esc 关闭后 `.modal-panel` 移除且滚动恢复；凭据页“新建凭据”切换私钥类型后 `textarea.key-area` 存在、含“私钥口令”的 `label.field` 内有 input、占位符保留，Esc 关闭。
+- 视口：900×680 下概览、主机、设置、终端无整页横向溢出；390×844 下全部 7 个页面无整页横向溢出（主机卡片内连接身份表格仅在卡片内部横向滚动）。
+- 登录页：清除 `sessionStorage['agent-ssh-proxy.token']` 后重新加载 `#/connect`，居中单卡宽 400px、圆角 16px，无 `h1`/`.page-header`/`.eyebrow`、无溢出；填写 `data-testid="login-token"` 并点击 `data-testid="login-submit"` 后返回 `#/overview` 且会话令牌恢复。
+- 不存在的任务详情路由 `#/tasks/<不存在ID>`：面包屑为“任务详情”，无 `h1`/`.page-header`/`.eyebrow`、无溢出，显示“任务不存在”空态与“返回任务列表”；仅该路由的任务详情请求返回预期 404。
+- 7 个正常页面及登录流程的控制台无错误；验收结束后关闭标签页、停止临时服务并删除临时数据目录，仓库不保留临时脚本或截图。
 
-截图默认写入 `dist/ui-check/`；截图中的测试主机是临时夹具，已清理。
+限制：终端页面以真实空态渲染（没有可连接的 SSH 目标，未生成真实终端与任务数据）；任务页以临时数据目录直接预置的示例终端与任务渲染，非真实 SSH 执行；设置页保存与自启动开关未在本轮直接浏览器验收中重新操作。
 
-### 前端输出组件竞态检查
+### 任务页分栏预览验收（直接操作可见浏览器）
 
-脚本为 `scripts/race-check.mjs`（挂具源码在 `scripts/race-check/`），用 Playwright 路由 mock 输出请求，并用挂具 Vite 中间件提供可控的 `/api/events` SSE 流（`/race-check/emit` 注入事件），驱动真实的 `OutputViewer.vue`、`CredentialDialog.vue` 与 SSE 客户端。15 项全部通过，不需要后端服务。覆盖：
+使用独立临时数据目录实例（`127.0.0.1:18080`）与真实可见的 Microsoft Edge 窗口，任务数据由临时数据目录直接预置的 1 个示例终端与 8 条任务渲染（含成功、失败、执行中、排队、未知状态及示例输出文件），非真实 SSH 执行。
 
-- 任务快速切换时输出不混合、不出现空白；
-- `task.output` 按字节游标追加、忽略重复事件并裁剪重叠前缀（UTF-8 边界），连续事件不触发多余 REST 补读；
-- `task.output` 缺口触发 REST 补读，且任务终态事件在在途请求结束后补读尾部输出；
-- 大输出超过单次分页预算后自续读（非轮询）到末尾并保持 600K 保留窗口；
-- 下载动作锁定当前任务；
-- 私钥口令的清除语义。
+- 顶部保留两行：独立工具条（左侧「2 个进行中」计数胶囊，右侧刷新与新建终端）在上，筛选工具栏在下；页面无 `h1`/`.page-header`/`.eyebrow`，可见 `.btn-primary` 仅为「新建终端」1 个。
+- 桌面视口（1912×863）：页面固定视口高度工作区，`document.documentElement.scrollHeight` 等于视口高度、无整页横向溢出；任务列表卡片 383px、预览区 254px（约 60% / 40%）；预览区内命令面板 673px、输出 1009px（约 40% / 60%）；面板与输出区 `box-shadow: none`。
+- 默认选中最新一条任务且恰有 1 个 `tr.task-row.selected`；单击另一条任务（如命令 `df -h / /var/log`）后命令面板显示完整命令与目的/主机/终端/退出码，右侧 `OutputViewer` 展示输出（`.output-pre` 显示对应输出内容，`.output-foot` 显示「输出已同步到底。」）。
+- 暗色与亮色主题切换及 `localStorage['asp.theme']` 持久化正常，切换后布局比例不变。
+- 900×680：页面自然滚动、列表卡片最大高度 55vh（374px）、预览区为单列（814px）、命令面板最大高度 200px、输出区最小高度 320px，无整页横向溢出；390×844：无整页横向溢出（任务表格仅在卡片内部横向滚动），命令与输出上下堆叠，无 `h1`。
+- 验收与交互过程中控制台错误数为 0；验收后关闭标签页、停止临时服务并删除临时数据目录。
 
 ### 运行时设置验证
 
@@ -131,7 +130,7 @@ Go 测试覆盖：各平台命令渲染确定性、`stale` 判定与重新开启
 
 前端 `npm run build`（含 `vue-tsc --noEmit`）通过。
 
-Windows 本机真实浏览器（Edge）视觉验证：设置页「自启动」卡片正常渲染（机制说明、命令展示、复制按钮）；点击开关开启后复选框变为选中、真实 Run 键写入与 `current_command` 一致；再点击关闭后复选框回到未选中、Run 键值删除，无残留。自启动卡片交互未纳入自动化 UI 冒烟。
+Windows 本机真实浏览器（Edge）视觉验证：设置页「自启动」卡片正常渲染（机制说明、命令展示、复制按钮）；点击开关开启后复选框变为选中、真实 Run 键写入与 `current_command` 一致；再点击关闭后复选框回到未选中、Run 键值删除，无残留。自启动卡片交互没有自动化回归脚本。
 
 ## 可重复执行的命令
 
@@ -183,25 +182,15 @@ $env:ASP_TOKEN = '<测试服务令牌>'
 node .\scripts\smoke.mjs
 ```
 
-### UI 冒烟
+### 管理台外观与交互验收（直接操作可见浏览器）
 
-```powershell
-$env:ASP_URL = 'http://127.0.0.1:18080'
-$env:ASP_TOKEN = '<测试服务令牌>'
-$env:PLAYWRIGHT_MODULE = '<playwright-core 的 index.mjs 绝对路径>'
-node .\scripts\ui-smoke.mjs
-```
+通过真实可见的浏览器窗口完成：
 
-默认使用已安装的 Edge；可用 `BROWSER_EXECUTABLE` 指定独立 Chromium，用 `UI_ARTIFACTS` 指定截图目录。`playwright-core` 不是产品运行依赖。
-
-### 前端输出组件竞态检查
-
-```powershell
-$env:PLAYWRIGHT_MODULE = '<playwright-core 的 index.mjs 绝对路径>'
-node .\scripts\race-check.mjs
-```
-
-脚本自己启动挂具服务（默认 `http://127.0.0.1:5199/race-check.html`，可用 `RACE_CHECK_PORT` 改端口），输出等 `/api` 请求由 Playwright 路由 mock，`/api/events` 由挂具 Vite 中间件提供可控 SSE 流，所以不需要先启动服务或构建前端。默认使用已安装的 Edge，可用 `BROWSER_EXECUTABLE` 指定独立 Chromium。15 项全通过时输出 `15/15 checks passed` 并以退出码 0 结束，任一失败输出 `FAILURES:` 清单并以退出码 1 结束。
+1. 构建临时二进制并启动独立实例：`go build -o <临时目录>/agent-ssh-proxy.exe ./cmd/agent-ssh-proxy`，以 `--data-dir <临时目录>/data --listen 127.0.0.1:18080` 运行，从启动日志取 `#token=`。
+2. 通过 HTTP API 预置凭据、主机、连接身份（需要主机/凭据数据时）。
+3. 在可见的 Edge/Chromium 窗口打开 `http://127.0.0.1:18080/#token=<令牌>`，直接点击页面导航、主题“暗/亮”与动效胶囊、侧栏折叠、弹窗与表单；逐页确认没有页面级标题/副标题（可在页面标签页的 DevTools 控制台用 `document.querySelectorAll('h1, .page-header, .eyebrow').length` 辅助确认），并调整窗口或使用设备模拟切换 900×680、390×844 检查横向溢出与抽屉导航。
+4. 检查登录页时，可清除 `sessionStorage['agent-ssh-proxy.token']` 后重新加载 `#/connect`，再用 `data-testid="login-token"` 与 `data-testid="login-submit"` 重新登录；不存在的任务详情用 `#/tasks/<不存在ID>` 检查空态。
+5. 结束后关闭标签页、停止临时服务，并删除临时数据目录与截图产物（不写入仓库）。
 
 ### 六平台构建
 
@@ -239,14 +228,13 @@ bash scripts/build.sh --all
 - **真实 OpenSSH 的 PTY 行为未实测**：本地测试使用进程内 SSH 服务器 + Git Bash/系统 Shell；解析器已覆盖 `\r\n` 哨兵形态，但未在真实 Linux sshd 上跑完整端到端。
 - **非本机平台未运行**：其他五个平台只做了交叉编译，未在对应系统上启动或测试。自启动在 macOS 与 Linux 上只有交叉编译与测试编译结论，真实 LaunchAgent、systemd 用户单元与 XDG autostart 未在真机验证。
 - **登录自启动的真实登录触发未验证**：Windows 上已验证注册值、注册命令能拉起服务与关闭清理，但没有注销/重启后由操作系统触发登录自启动的实测；macOS LaunchAgent 未验证下次登录生效。
-- **自启动卡片 UI 未做自动化冒烟**：卡片已在 Windows 真实浏览器中手动视觉验证（渲染、开关往返、注册表写入与删除），但交互未纳入 `scripts/ui-smoke.mjs`，其它平台浏览器未验证。
+- **自启动卡片 UI 未做自动化冒烟**：卡片已在 Windows 真实浏览器中手动视觉验证（渲染、开关往返、注册表写入与删除），其它平台浏览器未验证。
 - **真实 SSH fixture 未启动**：Docker 不可用导致的覆盖缺口见上节。
 - **容量限制**：任务列表默认最近 500 条；单任务输出上限默认 100 MiB（可配置）；没有全局存储配额、自动清理或历史分页。
 - **输出上限的生效语义未做行为级验证**：「只对变更后提交的任务生效」由提交时捕获上限的代码路径保证，未用真实 SSH 生成超限输出实测。
 - **空闲回收时序无自动化测试**：回收器 20 秒扫描、阈值分钟级，无快取注入手段；心跳/输出不计入活动由代码路径与审查保证。
 - **默认数据目录未真机启动验证**：为避免向真实用户配置目录落盘，只用单测断言路径拼接与 `--data-dir` 覆盖；实际启动均显式指定临时目录。
 - **真实慢订阅者（`subscriber_lagged`）的浏览器侧场景未单独复现**：Go 测试覆盖有界队列溢出后发送 `resync`；真实浏览器验证覆盖了服务重启后的陈旧游标 `resync` 与自动重连，未用真实慢消费者触发队列溢出。
-- **UI 自动化依赖外部浏览器**：`playwright-core` 与 Edge/Chromium 不随产品分发，未安装时无法执行 UI 冒烟。
-- **前端 15 项竞态检查不在 Go 测试内**：它依赖独立的 Playwright 路由 mock 与 Vite SSE 挂具，未随 CI 默认执行。
+- **界面验证没有自动化回归脚本**：外观与交互验收通过直接操作真实可见浏览器完成；表单创建/编辑/删除与输出/SSE 竞态没有自动化回归脚本。
 
 验证脚本失败时会输出 HTTP 状态与响应/远端输出；真实 SSH 脚本还受 `SSH_SMOKE_DEADLINE_MS`（默认 300000）全局超时保护。

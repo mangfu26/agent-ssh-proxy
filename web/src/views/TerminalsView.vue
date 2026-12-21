@@ -14,7 +14,6 @@ import {
   TerminalSquare,
   Trash2,
 } from 'lucide-vue-next'
-import PageHeader from '../components/PageHeader.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorNote from '../components/ErrorNote.vue'
@@ -529,16 +528,14 @@ onMounted(async () => {
 
 <template>
   <div class="terminals-view">
-    <PageHeader
-      eyebrow="Sessions"
-      title="终端"
-      description="通过连接身份创建异步执行终端。命令以只读任务方式运行，适合 Agent 与运维脚本。"
-    >
-      <template #actions>
+    <div class="toolbar">
+      <div class="toolbar-group">
         <label class="toggle-closed">
           <input v-model="showClosed" type="checkbox" @change="toggleShowClosed" />
           <span>显示已关闭</span>
         </label>
+      </div>
+      <div class="toolbar-group">
         <button type="button" class="btn btn-ghost btn-sm" :disabled="listRefreshing" @click="loadLists(true)">
           <RefreshCw :size="13" :class="{ spin: listRefreshing }" />
           刷新
@@ -546,8 +543,8 @@ onMounted(async () => {
         <button type="button" class="btn btn-primary btn-sm" @click="openCreate">
           <Plus :size="14" /> 新建终端
         </button>
-      </template>
-    </PageHeader>
+      </div>
+    </div>
 
     <ErrorNote v-if="listError" :message="listError" detail="无法获取终端列表。" retryable @retry="loadLists()" />
 
@@ -570,7 +567,7 @@ onMounted(async () => {
           >
             <template #icon><TerminalSquare :size="21" /></template>
             <template #action>
-              <button type="button" class="btn btn-primary btn-sm" @click="openCreate">
+              <button type="button" class="btn btn-sm" @click="openCreate">
                 <Plus :size="12" /> 新建终端
               </button>
             </template>
@@ -609,7 +606,7 @@ onMounted(async () => {
         >
           <template #icon><TerminalSquare :size="22" /></template>
           <template #action>
-            <button type="button" class="btn btn-primary" @click="openCreate">
+            <button type="button" class="btn" @click="openCreate">
               <Plus :size="14" /> 新建终端
             </button>
             <RouterLink to="/hosts" class="btn btn-ghost">管理主机</RouterLink>
@@ -621,8 +618,8 @@ onMounted(async () => {
         <div class="card workspace-head-card">
           <div class="workspace-head">
             <div class="workspace-title">
-              <div class="ws-icon"><TerminalSquare :size="18" /></div>
-              <div>
+              <div class="ws-icon"><TerminalSquare :size="17" /></div>
+              <div class="ws-title-main">
                 <div class="ws-title-row">
                   <h2>{{ selected.title || shortId(selected.id) }}</h2>
                   <StatusBadge :status="selected.status" kind="terminal" :pulse="selected.status === 'running'" />
@@ -636,7 +633,7 @@ onMounted(async () => {
               <CopyButton :text="selected.id" label="复制 ID" />
               <button
                 type="button"
-                class="btn btn-ghost btn-sm danger-text"
+                class="btn btn-danger"
                 :disabled="closing"
                 @click="closeTerminal"
               >
@@ -658,7 +655,7 @@ onMounted(async () => {
             </div>
             <div class="ws-meta">
               <span>创建时间</span>
-              <strong class="num">{{ formatDateTime(selected.created_at) }}</strong>
+              <strong class="mono">{{ formatDateTime(selected.created_at) }}</strong>
             </div>
             <div class="ws-meta">
               <span>最近活动</span>
@@ -667,7 +664,7 @@ onMounted(async () => {
           </div>
         </div>
 
-        <div class="notice warn" v-if="selected.status === 'disconnected'">
+        <div v-if="selected.status === 'disconnected'" class="notice warn">
           <AlertTriangle :size="15" />
           <div>
             终端已断开。请关闭该终端后重新创建；已排队或执行中的任务状态请到任务详情确认。
@@ -701,7 +698,7 @@ onMounted(async () => {
               </label>
               <div class="command-actions">
                 <span v-if="submitBlockReason" class="block-hint">{{ submitBlockReason }}</span>
-                <button type="submit" class="btn btn-primary" :disabled="!canSubmit">
+                <button type="submit" class="btn" :disabled="!canSubmit">
                   <Loader2 v-if="submitting" :size="14" class="spin" />
                   <Send v-else :size="14" />
                   {{ submitting ? '提交中…' : '提交任务' }}
@@ -767,8 +764,8 @@ onMounted(async () => {
               <h2 class="panel-title"><Clock3 :size="15" /> 任务输出</h2>
               <div v-if="viewTask" class="output-task-meta">
                 <StatusBadge :status="viewTask.status" kind="task" :pulse="isTaskActive(viewTask.status)" />
-                <span class="mono tiny">{{ shortId(viewTask.id, 12) }}</span>
-                <span class="tiny dim">{{ formatDateTime(viewTask.created_at) }}</span>
+                <span class="output-task-id mono">{{ shortId(viewTask.id, 12) }}</span>
+                <span class="output-task-time">{{ formatDateTime(viewTask.created_at) }}</span>
               </div>
               <p v-else class="panel-sub">从上方任务列表选择一条任务。</p>
             </div>
@@ -785,7 +782,7 @@ onMounted(async () => {
             </button>
           </div>
 
-          <div v-if="viewTask?.status === 'unknown'" class="unknown-warning">
+          <div v-if="viewTask?.status === 'unknown'" class="notice warn unknown-warning">
             <AlertTriangle :size="15" />
             <div>
               该任务结果未知。请不要盲目重复执行命令，先检查目标主机的实际状态并查看审计记录。
@@ -826,19 +823,18 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.toolbar {
+  min-height: 40px;
+}
+
 .toggle-closed {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   font-size: 11.5px;
-  color: var(--muted);
+  color: var(--text-2);
   cursor: pointer;
   user-select: none;
-}
-.toggle-closed input {
-  accent-color: var(--accent);
-  width: 13px;
-  height: 13px;
 }
 
 .terminal-layout {
@@ -854,17 +850,14 @@ onMounted(async () => {
   flex-direction: column;
   overflow: hidden;
 }
-.terminal-list-head {
-  padding: 12px 14px;
-}
 .list-empty {
-  padding: 13px;
+  padding: 12px;
 }
 
 .terminal-list {
   list-style: none;
   margin: 0;
-  padding: 6px;
+  padding: 5px;
   overflow-y: auto;
 }
 .terminal-item {
@@ -872,20 +865,25 @@ onMounted(async () => {
   text-align: left;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 10px 10px;
-  border-radius: 8px;
+  gap: 3px;
+  padding: 9px 10px;
+  border-radius: var(--radius-12);
   border: 1px solid transparent;
   background: transparent;
-  color: var(--text);
-  transition: background 0.13s ease, border-color 0.13s ease;
+  color: var(--text-1);
+  transition:
+    background-color var(--dur-2) var(--ease),
+    border-color var(--dur-2) var(--ease);
 }
 .terminal-item:hover {
-  background: rgba(139, 161, 182, 0.05);
+  background: var(--surface-hover);
 }
 .terminal-item.selected {
-  background: rgba(34, 211, 238, 0.06);
-  border-color: rgba(34, 211, 238, 0.22);
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+.terminal-item.selected .terminal-name {
+  color: var(--accent);
 }
 .terminal-item-top {
   display: flex;
@@ -896,13 +894,14 @@ onMounted(async () => {
 .terminal-name {
   font-size: 12.5px;
   font-weight: 600;
+  color: var(--text-1);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .terminal-target {
   font-size: 10.5px;
-  color: var(--muted);
+  color: var(--text-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -911,21 +910,21 @@ onMounted(async () => {
   display: flex;
   gap: 4px;
   font-size: 10px;
-  color: var(--faint);
+  color: var(--text-3);
 }
 
 .workspace {
   display: flex;
   flex-direction: column;
-  gap: 13px;
+  gap: 12px;
   min-width: 0;
 }
 .workspace-empty {
-  padding: 40px 0;
+  padding: 28px 16px;
 }
 
 .workspace-head-card {
-  padding-bottom: 4px;
+  overflow: hidden;
 }
 .workspace-head {
   display: flex;
@@ -933,97 +932,90 @@ onMounted(async () => {
   align-items: flex-start;
   justify-content: space-between;
   flex-wrap: wrap;
-  padding: 15px 17px 13px;
+  padding: 12px 14px;
 }
 .workspace-title {
   display: flex;
-  gap: 11px;
+  gap: 10px;
   min-width: 0;
 }
 .ws-icon {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  border-radius: 9px;
+  border-radius: var(--radius-12);
   color: var(--accent);
-  background: rgba(34, 211, 238, 0.07);
-  border: 1px solid rgba(34, 211, 238, 0.16);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+}
+.ws-title-main {
+  min-width: 0;
 }
 .ws-title-row {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 .ws-title-row h2 {
   margin: 0;
-  font-size: 15.5px;
-  font-weight: 650;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
 }
 .ws-sub {
-  margin: 4px 0 0;
+  margin: 3px 0 0;
   font-size: 10.5px;
-  color: var(--muted);
+  color: var(--text-3);
+  overflow-wrap: anywhere;
 }
 .workspace-actions {
   display: flex;
   align-items: center;
   gap: 6px;
-}
-.danger-text {
-  color: #fda4af;
-}
-.danger-text:hover:not(:disabled) {
-  color: #ffe4e6;
-  background: rgba(251, 113, 133, 0.09);
+  flex-wrap: wrap;
 }
 
 .ws-meta-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 1px;
-  background: var(--line);
-  border-top: 1px solid var(--line);
-  margin-top: 3px;
-  border-radius: 0 0 var(--radius) var(--radius);
-  overflow: hidden;
+  background: var(--line-1);
+  border-top: 1px solid var(--line-1);
 }
 .ws-meta {
-  background: #0c141d;
-  padding: 9px 17px;
+  background: var(--surface-1);
+  padding: 8px 14px;
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
 }
 .ws-meta > span {
-  font-size: 9.5px;
-  color: var(--faint);
-  letter-spacing: 0.04em;
+  font-size: 10px;
+  color: var(--text-3);
 }
 .ws-meta strong,
 .ws-meta a {
-  font-size: 11px;
-  font-weight: 550;
-  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-1);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-.command-card .panel-header,
-.history-card .panel-header,
-.output-card .panel-header {
-  padding: 13px 16px;
+.ws-meta a:hover {
+  color: var(--accent);
 }
 
 .command-form {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 4px 16px 15px;
+  padding: 10px 14px 14px;
 }
 .command-input {
   min-height: 88px;
@@ -1037,7 +1029,7 @@ onMounted(async () => {
 }
 .purpose-field {
   flex: 1;
-  min-width: 210px;
+  min-width: 190px;
 }
 .command-actions {
   display: flex;
@@ -1046,22 +1038,22 @@ onMounted(async () => {
   padding-bottom: 1px;
 }
 .block-hint {
-  font-size: 10.5px;
-  color: var(--warn);
+  font-size: 11px;
+  color: var(--text-3);
   max-width: 240px;
   line-height: 1.45;
 }
 .busy-hint {
   margin: 0;
-  font-size: 10.5px;
-  color: var(--faint);
+  font-size: 11px;
+  color: var(--text-3);
 }
 .last-error {
   display: block;
   margin-top: 4px;
-  color: #fda4af;
+  color: var(--danger);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 10.5px;
   overflow-wrap: anywhere;
 }
 
@@ -1069,9 +1061,9 @@ onMounted(async () => {
   padding: 10px 14px 0;
 }
 .history-empty {
-  padding: 14px 17px 18px;
+  padding: 12px 14px 16px;
   font-size: 11.5px;
-  color: var(--faint);
+  color: var(--text-3);
 }
 .history-empty p {
   margin: 0;
@@ -1085,23 +1077,27 @@ onMounted(async () => {
   overflow-y: auto;
 }
 .task-row {
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 9px 10px;
-  border-radius: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-12);
   border: 1px solid transparent;
   background: transparent;
-  color: var(--text);
+  color: var(--text-1);
   text-align: left;
+  transition:
+    background-color var(--dur-2) var(--ease),
+    border-color var(--dur-2) var(--ease);
 }
 .task-row:hover {
-  background: rgba(139, 161, 182, 0.045);
+  background: var(--surface-hover);
 }
 .task-row.selected {
-  background: rgba(34, 211, 238, 0.05);
-  border-color: rgba(34, 211, 238, 0.18);
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
 }
 .task-main {
   min-width: 0;
@@ -1113,13 +1109,13 @@ onMounted(async () => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text);
+  color: var(--text-1);
 }
 .task-purpose {
   display: block;
   margin-top: 2px;
-  font-size: 9.8px;
-  color: var(--faint);
+  font-size: 10px;
+  color: var(--text-3);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1131,8 +1127,8 @@ onMounted(async () => {
   flex-shrink: 0;
 }
 .task-exit {
-  font-size: 9.5px;
-  color: var(--faint);
+  font-size: 10px;
+  color: var(--text-3);
   min-width: 40px;
   text-align: right;
 }
@@ -1140,9 +1136,6 @@ onMounted(async () => {
   text-decoration: none;
 }
 
-.output-card {
-  padding-bottom: 14px;
-}
 .output-head {
   align-items: flex-start;
 }
@@ -1156,25 +1149,36 @@ onMounted(async () => {
   flex-wrap: wrap;
   margin-top: 6px;
 }
+.output-task-id {
+  font-size: 10.5px;
+  color: var(--text-2);
+}
+.output-task-time {
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+.unknown-warning {
+  margin: 12px 14px 0;
+}
 .view-task-summary {
-  margin: 12px 14px 4px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: rgba(6, 10, 15, 0.4);
+  margin: 12px 14px 0;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-12);
+  background: var(--surface-2);
   padding: 10px 12px;
 }
 .summary-label {
-  font-size: 9.5px;
-  letter-spacing: 0.08em;
+  font-size: 10px;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--faint);
+  color: var(--text-3);
 }
 .summary-command {
   margin: 4px 0 0;
   font-family: var(--font-mono);
   font-size: 11.5px;
   line-height: 1.6;
-  color: #b9cfe2;
+  color: var(--text-1);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-height: 110px;
@@ -1185,31 +1189,16 @@ onMounted(async () => {
   gap: 12px;
   flex-wrap: wrap;
   margin-top: 8px;
-  padding-top: 7px;
-  border-top: 1px solid var(--line);
-  font-size: 10px;
-  color: var(--faint);
-}
-.unknown-warning {
-  display: flex;
-  gap: 9px;
-  align-items: flex-start;
-  margin: 12px 14px 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid rgba(251, 191, 36, 0.28);
-  background: rgba(251, 191, 36, 0.06);
-  color: #fde68a;
-  font-size: 11.5px;
-  line-height: 1.6;
-}
-.unknown-warning svg {
-  flex-shrink: 0;
-  margin-top: 1px;
-  color: var(--warn);
+  padding-top: 8px;
+  border-top: 1px solid var(--line-1);
+  font-size: 10.5px;
+  color: var(--text-3);
 }
 .output-card :deep(.output-viewer) {
   margin: 12px 14px 0;
+}
+.output-card {
+  padding-bottom: 14px;
 }
 
 @media (max-width: 1050px) {

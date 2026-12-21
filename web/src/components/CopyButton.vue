@@ -47,6 +47,7 @@ async function copy() {
     :class="{ compact, 'is-copied': copied }"
     :disabled="disabled || !text"
     :title="label || '复制'"
+    :aria-label="copied ? '已复制' : label || '复制'"
     @click="copy"
   >
     <Check v-if="copied" :size="13" />
@@ -56,11 +57,24 @@ async function copy() {
 </template>
 
 <style scoped>
-.copy-btn.compact {
-  padding: 5px;
-  border-radius: 7px;
+.copy-btn {
+  color: var(--text-2);
 }
+
+.copy-btn:hover:not(:disabled) {
+  color: var(--text-1);
+}
+
+.copy-btn.compact {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  display: inline-grid;
+  place-items: center;
+}
+
 .copy-btn.is-copied {
-  color: var(--accent-2);
+  color: var(--success);
 }
 </style>

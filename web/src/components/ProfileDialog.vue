@@ -141,26 +141,28 @@ function submit() {
 .cred-summary {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   flex-wrap: wrap;
-  padding: 9px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: rgba(34, 211, 238, 0.04);
+  padding: 8px 10px;
+  border-radius: var(--radius-12);
+  border: 1px solid var(--line-1);
+  background: var(--surface-2);
   font-size: 11.5px;
-  color: var(--muted);
+  color: var(--text-2);
 }
 .cred-summary svg {
   color: var(--accent);
+  flex: none;
 }
 .cred-summary strong {
-  color: var(--text);
+  color: var(--text-1);
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 .form-actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  padding-top: 4px;
+  padding-top: 2px;
 }
 </style>

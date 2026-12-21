@@ -14,7 +14,6 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-vue-next'
-import PageHeader from '../components/PageHeader.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorNote from '../components/ErrorNote.vue'
 import LoadingBlock from '../components/LoadingBlock.vue'
@@ -189,38 +188,42 @@ onMounted(async () => {
 
 <template>
   <div class="credentials-view">
-    <PageHeader
-      eyebrow="Secrets"
-      title="凭据"
-      description="集中托管 SSH 密码与私钥。秘密只在写入时上传，列表与编辑界面永不回显。"
-    >
-      <template #actions>
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="refreshing" @click="load(true)">
+    <div class="toolbar credentials-toolbar">
+      <div class="toolbar-group credentials-toolbar-left">
+        <div class="search-box input-pill-wrap">
+          <Search :size="14" class="input-pill-icon" />
+          <input
+            v-model="search"
+            class="input input-pill search-input"
+            placeholder="搜索凭据名称…"
+            aria-label="搜索凭据"
+          />
+        </div>
+        <span class="pill muted"><LockKeyhole :size="10" /> {{ passwordCount }} 个密码</span>
+        <span class="pill muted"><FileKey2 :size="10" /> {{ keyCount }} 个私钥</span>
+      </div>
+      <div class="toolbar-group">
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm"
+          aria-label="刷新"
+          :disabled="refreshing"
+          @click="load(true)"
+        >
           <RefreshCw :size="13" :class="{ spin: refreshing }" />
           刷新
         </button>
         <button type="button" class="btn btn-primary btn-sm" @click="openCreate">
           <Plus :size="14" /> 新建凭据
         </button>
-      </template>
-    </PageHeader>
+      </div>
+    </div>
 
     <div class="notice info secrets-notice">
       <ShieldCheck :size="16" />
       <div>
         <strong>秘密不会回显。</strong>
         编辑凭据时所有秘密字段留空即保留原值；切换类型则必须提供新的密码或私钥。凭据仅可由服务端用于建立 SSH 连接。
-      </div>
-    </div>
-
-    <div class="toolbar">
-      <div class="toolbar-group search-box">
-        <Search :size="14" class="search-icon" />
-        <input v-model="search" class="input search-input" placeholder="搜索凭据名称…" aria-label="搜索凭据" />
-      </div>
-      <div class="toolbar-group">
-        <span class="badge"><LockKeyhole :size="10" /> {{ passwordCount }} 个密码</span>
-        <span class="badge"><FileKey2 :size="10" /> {{ keyCount }} 个私钥</span>
       </div>
     </div>
 
@@ -238,7 +241,7 @@ onMounted(async () => {
       >
         <template #icon><KeyRound :size="22" /></template>
         <template #action>
-          <button type="button" class="btn btn-primary" @click="openCreate">
+          <button type="button" class="btn" @click="openCreate">
             <Plus :size="14" /> 创建第一个凭据
           </button>
           <RouterLink to="/hosts" class="btn btn-ghost">返回主机</RouterLink>
@@ -256,15 +259,15 @@ onMounted(async () => {
         </template>
       </EmptyState>
 
-      <div v-else class="card">
+      <div v-else class="card table-panel">
         <div class="table-wrap">
-          <table class="data-table">
+          <table class="data-table credentials-table">
             <thead>
               <tr>
                 <th>名称</th>
                 <th>类型</th>
-                <th>ID</th>
-                <th>创建时间</th>
+                <th class="col-secondary">ID</th>
+                <th class="col-tertiary">创建时间</th>
                 <th class="cell-actions">操作</th>
               </tr>
             </thead>
@@ -276,7 +279,7 @@ onMounted(async () => {
                       <LockKeyhole v-if="credential.type === 'password'" :size="14" />
                       <FileKey2 v-else :size="14" />
                     </span>
-                    <div>
+                    <div class="cred-name-text">
                       <span class="cred-name">{{ credential.name }}</span>
                       <span class="cred-secret-hint">
                         <EyeOff :size="9" /> 秘密已隐藏
@@ -285,25 +288,27 @@ onMounted(async () => {
                   </div>
                 </td>
                 <td>
-                  <span class="badge" :class="credential.type === 'private_key' ? 'accent' : ''">
+                  <span class="pill" :class="credential.type === 'private_key' ? 'accent' : 'muted'">
                     {{ credential.type === 'password' ? '密码' : '私钥' }}
                   </span>
                 </td>
-                <td>
-                  <span class="id-cell mono">{{ shortId(credential.id, 12) }}</span>
-                  <CopyButton :text="credential.id" compact />
+                <td class="col-secondary">
+                  <span class="id-cell-wrap">
+                    <span class="id-cell mono">{{ shortId(credential.id, 12) }}</span>
+                    <CopyButton :text="credential.id" compact />
+                  </span>
                 </td>
-                <td class="tiny dim nowrap">
-                  {{ formatDateTime(credential.created_at) }}
-                  <span class="rel">{{ relativeTime(credential.created_at) }}</span>
+                <td class="time-cell col-tertiary">
+                  <span class="rel-time">{{ relativeTime(credential.created_at) }}</span>
+                  <span class="tiny dim mono nowrap">{{ formatDateTime(credential.created_at) }}</span>
                 </td>
                 <td class="cell-actions">
-                  <button type="button" class="btn btn-ghost btn-xs" @click="openEdit(credential)">
+                  <button type="button" class="btn btn-ghost btn-sm" @click="openEdit(credential)">
                     <Pencil :size="11" /> 编辑
                   </button>
                   <button
                     type="button"
-                    class="btn btn-ghost btn-xs danger-text"
+                    class="btn btn-danger btn-sm"
                     :disabled="deleting === credential.id"
                     @click="remove(credential)"
                   >
@@ -330,78 +335,121 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.secrets-notice {
-  margin-bottom: 16px;
+.credentials-view {
+  min-width: 0;
+}
+
+.credentials-toolbar {
+  min-height: 40px;
+  margin-bottom: 10px;
+}
+
+.credentials-toolbar-left {
+  flex: 1 1 auto;
 }
 
 .search-box {
   position: relative;
-  flex: 1;
-  max-width: 340px;
-  min-width: 200px;
+  flex: 1 1 220px;
+  max-width: 320px;
+  min-width: 180px;
 }
-.search-icon {
-  position: absolute;
-  left: 10px;
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--faint);
-  pointer-events: none;
-}
+
 .search-input {
-  padding-left: 31px;
   height: 32px;
   min-height: 32px;
   font-size: 12px;
 }
 
+.secrets-notice {
+  margin-bottom: 10px;
+}
+
+.table-panel {
+  min-width: 0;
+  overflow: hidden;
+}
+
 .cred-name-cell {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
 }
+
 .cred-icon {
-  width: 30px;
-  height: 30px;
-  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  flex: none;
   display: grid;
   place-items: center;
-  border-radius: 8px;
-  color: var(--muted);
-  background: rgba(139, 161, 182, 0.07);
-  border: 1px solid var(--line);
+  border-radius: var(--radius-8);
+  border: 1px solid var(--line-1);
+  background: var(--surface-2);
+  color: var(--text-2);
 }
+
 .cred-icon.private_key {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
   color: var(--accent);
-  background: rgba(34, 211, 238, 0.06);
-  border-color: rgba(34, 211, 238, 0.16);
 }
+
+.cred-name-text {
+  min-width: 0;
+}
+
 .cred-name {
   display: block;
   font-size: 12.5px;
   font-weight: 600;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
 }
+
 .cred-secret-hint {
   display: flex;
   align-items: center;
   gap: 4px;
   margin-top: 2px;
-  font-size: 9.5px;
-  color: var(--faint);
+  font-size: 10px;
+  color: var(--text-3);
 }
+
+.id-cell-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
 .id-cell {
-  font-size: 10.5px;
-  color: var(--muted);
+  font-size: 11px;
+  color: var(--text-2);
 }
-.rel {
+
+.time-cell span {
   display: block;
-  margin-top: 2px;
 }
-.danger-text {
-  color: #fda4af;
+
+.time-cell .rel-time {
+  font-size: 11px;
+  color: var(--text-2);
+  white-space: nowrap;
 }
-.danger-text:hover:not(:disabled) {
-  color: #ffe4e6;
-  background: rgba(251, 113, 133, 0.09);
+
+.time-cell .tiny {
+  margin-top: 1px;
+}
+
+.credentials-table .cell-actions .btn + .btn {
+  margin-left: 2px;
+}
+
+@media (max-width: 560px) {
+  .search-box {
+    flex-basis: 100%;
+    max-width: none;
+  }
 }
 </style>

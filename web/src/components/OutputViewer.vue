@@ -10,11 +10,15 @@ import { shortId } from '../lib/format'
 import { isTaskActive } from '../lib/status'
 import { useResync, useStreamEvent } from '../lib/realtime'
 
-const props = defineProps<{
-  taskId: string | null
-  active: boolean
-  emptyHint?: string
-}>()
+const props = withDefaults(
+  defineProps<{
+    taskId: string | null
+    active: boolean
+    emptyHint?: string
+    fill?: boolean
+  }>(),
+  { fill: false },
+)
 
 const MAX_DISPLAY = 600_000
 const CHUNK = 65_536
@@ -363,7 +367,7 @@ async function download() {
 </script>
 
 <template>
-  <section class="output-viewer">
+  <section class="output-viewer" :class="{ 'is-fill': fill }">
     <header class="output-toolbar">
       <div class="output-title">
         <Terminal :size="15" />
@@ -375,6 +379,7 @@ async function download() {
           type="button"
           class="tool-chip"
           :class="{ active: autoScroll }"
+          :aria-pressed="autoScroll"
           :title="autoScroll ? '自动滚动已开启' : '自动滚动已关闭'"
           @click="toggleAutoScroll"
         >
@@ -433,41 +438,52 @@ async function download() {
   display: flex;
   flex-direction: column;
   min-height: 260px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: #060a0e;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-16);
+  background: var(--surface-1);
   overflow: hidden;
+}
+
+.output-viewer.is-fill {
+  min-height: 0;
+  height: 100%;
+}
+.output-viewer.is-fill .output-body {
+  max-height: none;
+  min-height: 0;
 }
 
 .output-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px 10px;
   flex-wrap: wrap;
-  padding: 9px 12px;
-  background: rgba(17, 27, 37, 0.7);
-  border-bottom: 1px solid var(--line);
+  padding: 8px 10px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line-1);
 }
 
 .output-title {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   font-size: 11.5px;
   font-weight: 600;
-  color: var(--muted);
-  letter-spacing: 0.03em;
+  color: var(--text-2);
 }
 .output-title svg {
+  flex: none;
   color: var(--accent);
 }
 .output-size {
-  font-size: 10.5px;
-  color: var(--faint);
-  padding: 1px 6px;
-  border-radius: 5px;
-  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-3);
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-1);
+  background: var(--surface-1);
 }
 
 .output-tools {
@@ -479,28 +495,41 @@ async function download() {
 .tool-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 9px;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-2);
+  background: var(--surface-1);
+  color: var(--text-2);
   font-size: 11px;
-  color: var(--muted);
-  background: rgba(11, 17, 24, 0.6);
-  border: 1px solid var(--line);
-  border-radius: 7px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
-  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+  transition:
+    background-color var(--dur-2) var(--ease),
+    border-color var(--dur-2) var(--ease),
+    color var(--dur-2) var(--ease),
+    transform var(--dur-1) var(--ease);
 }
 .tool-chip:hover:not(:disabled) {
-  color: var(--text);
-  border-color: var(--line-strong);
+  background: var(--surface-hover);
+  border-color: var(--line-3);
+  color: var(--text-1);
+}
+.tool-chip:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.tool-chip:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
 }
 .tool-chip.active {
   color: var(--accent);
-  border-color: rgba(34, 211, 238, 0.35);
-  background: rgba(34, 211, 238, 0.08);
-}
-.tool-chip:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
 }
 
 .output-body {
@@ -508,15 +537,16 @@ async function download() {
   min-height: 180px;
   max-height: 460px;
   overflow: auto;
-  padding: 13px 14px;
+  padding: 12px 14px;
+  background: var(--bg);
 }
 
 .output-pre {
   margin: 0;
   font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 1.62;
-  color: #b9cfe2;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--text-1);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   tab-size: 4;
@@ -525,20 +555,20 @@ async function download() {
 .output-empty,
 .output-loading,
 .output-error {
-  min-height: 170px;
+  min-height: 160px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 9px;
+  gap: 8px;
   text-align: center;
-  color: var(--faint);
+  color: var(--text-3);
   font-size: 12px;
   line-height: 1.6;
 }
 .output-empty svg,
 .output-loading svg {
-  color: var(--faint);
+  color: var(--text-3);
 }
 .output-empty p,
 .output-error p {
@@ -553,18 +583,19 @@ async function download() {
   font-size: 11px;
 }
 .output-error {
-  color: #fecdd3;
+  color: var(--danger);
 }
 .output-error p {
-  color: #fecdd3;
+  color: var(--danger);
+  overflow-wrap: anywhere;
 }
 
 .output-foot {
   padding: 7px 12px;
-  border-top: 1px solid var(--line);
-  background: rgba(17, 27, 37, 0.35);
+  border-top: 1px solid var(--line-1);
+  background: var(--surface-2);
   font-size: 10.5px;
-  color: var(--faint);
+  color: var(--text-3);
   line-height: 1.5;
 }
 </style>

@@ -1,13 +1,32 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark" data-motion="full">
   <head>
     <meta charset="UTF-8" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#0b0d11" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#070b10" />
-    <meta name="color-scheme" content="dark" />
     <meta name="description" content="Agent SSH Proxy 运维控制台" />
     <title>Agent SSH Proxy</title>
+    <script>
+      ;(function () {
+        try {
+          var root = document.documentElement
+          var theme = localStorage.getItem('asp.theme')
+          root.dataset.theme = theme === 'light' ? 'light' : 'dark'
+          var motion = localStorage.getItem('asp.motion')
+          if (motion !== 'full' && motion !== 'reduced') {
+            motion =
+              window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+                ? 'reduced'
+                : 'full'
+          }
+          root.dataset.motion = motion
+          var meta = document.querySelector('meta[name="theme-color"]')
+          if (meta) meta.setAttribute('content', root.dataset.theme === 'light' ? '#f4f6f8' : '#0b0d11')
+        } catch (e) {}
+      })()
+    </script>
   </head>
   <body>
     <div id="app"></div>

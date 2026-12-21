@@ -9,7 +9,6 @@ import {
   Search,
   ShieldCheck,
 } from 'lucide-vue-next'
-import PageHeader from '../components/PageHeader.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorNote from '../components/ErrorNote.vue'
 import LoadingBlock from '../components/LoadingBlock.vue'
@@ -50,9 +49,9 @@ function hostName(id?: string | null): string {
 
 function typeTone(type: string): string {
   if (/fail|error|denied|truncated/.test(type)) return 'danger'
-  if (/key|trust|approval/.test(type)) return 'warn'
-  if (/created|updated|deleted|opened|closed|tested|trusted/.test(type)) return 'accent'
-  return ''
+  if (/succeeded|trusted|tested/.test(type)) return 'ok'
+  if (/created|updated|deleted|opened|closed|started|key|trust|approval/.test(type)) return 'accent'
+  return 'muted'
 }
 
 function byCreatedAsc<T extends { id: string; created_at: string }>(a: T, b: T): number {
@@ -144,21 +143,7 @@ onMounted(() => {
 
 <template>
   <div class="audit-view">
-    <PageHeader
-      eyebrow="Audit"
-      title="审计"
-      description="服务端记录的只读操作日志。审计查询支持按主机过滤，所有请求均为实时数据。"
-    >
-      <template #actions>
-        <span class="audit-note"><ShieldCheck :size="12" /> 只读</span>
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="refreshing" @click="load(true)">
-          <RefreshCw :size="13" :class="{ spin: refreshing }" />
-          刷新
-        </button>
-      </template>
-    </PageHeader>
-
-    <div class="filter-bar">
+    <div class="filter-bar audit-bar">
       <label class="field">
         <span class="field-label">主机</span>
         <select v-model="hostFilter" class="select">
@@ -178,7 +163,7 @@ onMounted(() => {
       </label>
       <label class="field filter-grow">
         <span class="field-label">搜索</span>
-        <div class="search-inline">
+        <div class="search-inline input-wrap">
           <Search :size="13" />
           <input v-model="search" class="input" placeholder="消息、操作者或类型…" aria-label="搜索审计" />
         </div>
@@ -191,6 +176,19 @@ onMounted(() => {
       >
         <FilterX :size="13" /> 清除
       </button>
+      <div class="toolbar-group audit-bar-right">
+        <span class="pill ok audit-readonly"><ShieldCheck :size="12" /> 只读</span>
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm"
+          aria-label="刷新"
+          :disabled="refreshing"
+          @click="load(true)"
+        >
+          <RefreshCw :size="13" :class="{ spin: refreshing }" />
+          刷新
+        </button>
+      </div>
     </div>
 
     <ErrorNote v-if="loadError" :message="loadError" detail="无法获取审计记录。" retryable @retry="load()" />
@@ -222,7 +220,7 @@ onMounted(() => {
         </template>
       </EmptyState>
 
-      <div v-else class="card">
+      <div v-else class="card audit-panel">
         <div class="table-wrap">
           <table class="data-table audit-table">
             <thead>
@@ -230,32 +228,32 @@ onMounted(() => {
                 <th>时间</th>
                 <th>类型</th>
                 <th>消息</th>
-                <th>主机</th>
-                <th>关联</th>
-                <th>操作者</th>
+                <th class="col-secondary">主机</th>
+                <th class="col-tertiary">关联</th>
+                <th class="col-tertiary">操作者</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="entry in filtered" :key="entry.id">
                 <td class="audit-time">
-                  <span>{{ formatDateTime(entry.created_at) }}</span>
+                  <span class="time-abs mono">{{ formatDateTime(entry.created_at) }}</span>
                   <span class="tiny dim">{{ relativeTime(entry.created_at) }}</span>
                 </td>
                 <td>
-                  <span class="badge" :class="typeTone(entry.type)" :title="entry.type">
+                  <span class="pill" :class="typeTone(entry.type)" :title="entry.type">
                     {{ auditTypeLabel(entry.type) }}
                   </span>
                 </td>
                 <td class="audit-message">{{ entry.message }}</td>
-                <td class="audit-host">
+                <td class="audit-host col-secondary">
                   <RouterLink v-if="entry.host_id" to="/hosts">{{ hostName(entry.host_id) }}</RouterLink>
                   <span v-else class="dim">—</span>
                 </td>
-                <td class="audit-links">
+                <td class="audit-links col-tertiary">
                   <RouterLink
                     v-if="entry.task_id"
                     :to="`/tasks/${entry.task_id}`"
-                    class="rel-link"
+                    class="rel-link mono"
                     title="查看任务"
                   >
                     任务 {{ shortId(entry.task_id, 6) }} <ArrowUpRight :size="9" />
@@ -263,14 +261,14 @@ onMounted(() => {
                   <RouterLink
                     v-if="entry.terminal_id"
                     :to="`/terminals?select=${encodeURIComponent(entry.terminal_id)}`"
-                    class="rel-link"
+                    class="rel-link mono"
                     title="查看终端"
                   >
                     终端 {{ shortId(entry.terminal_id, 6) }} <ArrowUpRight :size="9" />
                   </RouterLink>
                   <span v-if="!entry.task_id && !entry.terminal_id" class="dim">—</span>
                 </td>
-                <td class="audit-actor mono">{{ entry.actor_id || '—' }}</td>
+                <td class="audit-actor mono col-tertiary">{{ entry.actor_id || '—' }}</td>
               </tr>
             </tbody>
           </table>
@@ -287,81 +285,104 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.audit-note {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 10.5px;
-  color: var(--faint);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 3px 8px;
+.audit-view {
+  min-width: 0;
 }
-.audit-note svg {
-  color: var(--ok);
+
+.audit-bar {
+  align-items: flex-end;
+}
+
+.filter-reset {
+  align-self: flex-end;
+  margin-bottom: 3px;
+}
+
+.audit-bar-right {
+  margin-left: auto;
+  height: 32px;
+  align-items: center;
+}
+
+.audit-readonly {
+  gap: 5px;
 }
 
 .search-inline {
   position: relative;
 }
+
 .search-inline svg {
   position: absolute;
   left: 9px;
   top: 50%;
   transform: translateY(-50%);
-  color: var(--faint);
+  color: var(--text-3);
   pointer-events: none;
 }
+
 .search-inline .input {
   padding-left: 28px;
 }
-.filter-reset {
-  margin-bottom: 1px;
+
+.audit-panel {
+  min-width: 0;
+  overflow: hidden;
 }
 
-.audit-table th {
-  font-size: 9.5px;
-}
 .audit-time {
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
+
 .audit-time span {
   display: block;
-  font-size: 10.5px;
+  font-size: 11px;
 }
+
+.audit-time .time-abs {
+  color: var(--text-2);
+}
+
 .audit-time .tiny {
-  margin-top: 2px;
+  margin-top: 1px;
 }
+
 .audit-message {
   max-width: 430px;
-  min-width: 180px;
-  font-size: 11.5px;
-  color: var(--text);
+  min-width: 150px;
+  font-size: 12px;
   line-height: 1.55;
+  color: var(--text-1);
   overflow-wrap: anywhere;
 }
+
 .audit-host a {
-  color: var(--text);
+  color: var(--text-1);
   font-size: 11.5px;
 }
+
 .audit-host a:hover {
   color: var(--accent);
 }
+
 .audit-links {
   min-width: 100px;
   white-space: nowrap;
 }
+
 .rel-link {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  font-size: 10px;
-  color: var(--accent);
   margin-right: 8px;
+  font-size: 10.5px;
+  color: var(--accent);
 }
+
 .audit-actor {
-  font-size: 10px;
-  color: var(--muted);
+  font-size: 10.5px;
+  color: var(--text-2);
   white-space: nowrap;
 }
 
@@ -371,14 +392,27 @@ onMounted(() => {
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
-  padding: 9px 14px;
-  border-top: 1px solid var(--line);
-  font-size: 10px;
-  color: var(--faint);
+  padding: 8px 12px;
+  border-top: 1px solid var(--line-1);
+  font-size: 10.5px;
+  color: var(--text-3);
 }
+
 .table-foot span {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+
+@media (max-width: 620px) {
+  .audit-bar-right {
+    margin-left: 0;
+    width: 100%;
+    justify-content: flex-end;
+    height: 30px;
+  }
+  .filter-reset {
+    margin-bottom: 0;
+  }
 }
 </style>

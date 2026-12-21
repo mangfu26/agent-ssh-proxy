@@ -142,6 +142,7 @@ function submit() {
             type="button"
             class="type-card"
             :class="{ selected: type === 'password' }"
+            :aria-pressed="type === 'password'"
             @click="selectType('password')"
           >
             <LockKeyhole :size="16" />
@@ -154,6 +155,7 @@ function submit() {
             type="button"
             class="type-card"
             :class="{ selected: type === 'private_key' }"
+            :aria-pressed="type === 'private_key'"
             @click="selectType('private_key')"
           >
             <FileKey2 :size="16" />
@@ -292,19 +294,30 @@ function submit() {
 .type-cards {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 9px;
+  gap: 8px;
 }
 .type-card {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 10px 12px;
-  border-radius: 9px;
-  border: 1px solid var(--line-strong);
-  background: rgba(6, 10, 15, 0.5);
-  color: var(--muted);
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: var(--radius-12);
+  border: 1px solid var(--line-2);
+  background: var(--surface-1);
+  color: var(--text-2);
   text-align: left;
-  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+  transition:
+    border-color var(--dur-2) var(--ease),
+    background-color var(--dur-2) var(--ease),
+    color var(--dur-2) var(--ease),
+    transform var(--dur-1) var(--ease);
+}
+.type-card:hover {
+  border-color: var(--line-3);
+  color: var(--text-1);
+}
+.type-card:active {
+  transform: scale(0.97);
 }
 .type-card svg {
   flex-shrink: 0;
@@ -313,34 +326,36 @@ function submit() {
   display: flex;
   flex-direction: column;
   line-height: 1.35;
+  min-width: 0;
 }
 .type-card strong {
   font-size: 12px;
   font-weight: 600;
-  color: var(--text);
+  color: var(--text-1);
 }
 .type-card small {
   font-size: 10px;
-  color: var(--faint);
+  color: var(--text-3);
   margin-top: 2px;
 }
 .type-card.selected {
-  border-color: rgba(34, 211, 238, 0.45);
-  background: rgba(34, 211, 238, 0.07);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
   color: var(--accent);
 }
+.type-card.selected strong,
 .type-card.selected small {
-  color: var(--muted);
+  color: var(--accent);
 }
 
 .warn-text {
-  color: var(--warn);
+  color: var(--accent);
 }
 
 .key-upload {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 .file-input {
@@ -359,6 +374,6 @@ function submit() {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  padding-top: 4px;
+  padding-top: 2px;
 }
 </style>

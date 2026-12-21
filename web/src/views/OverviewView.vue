@@ -2,21 +2,17 @@
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import {
-  Activity,
-  AlertTriangle,
   ArrowRight,
   BookOpen,
   KeyRound,
   ListChecks,
   Plus,
   RefreshCw,
-  Server,
   Settings2,
   ShieldCheck,
   SquareTerminal,
   TerminalSquare,
 } from 'lucide-vue-next'
-import PageHeader from '../components/PageHeader.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorNote from '../components/ErrorNote.vue'
@@ -68,33 +64,29 @@ const stats = computed(() => [
     label: '主机',
     value: hosts.value.length,
     hint: `${credentials.value.length} 个凭据`,
-    icon: Server,
     to: '/hosts',
-    tone: 'cyan',
+    tone: 'neutral',
   },
   {
     label: '活跃终端',
     value: activeTerminals.value.length,
     hint: `${terminals.value.length} 个终端记录`,
-    icon: SquareTerminal,
     to: '/terminals',
-    tone: 'teal',
+    tone: 'ok',
   },
   {
     label: '进行中任务',
     value: runningTasks.value.length,
     hint: pendingApproval.value > 0 ? `${pendingApproval.value} 个等待审批` : '含排队与执行中',
-    icon: Activity,
     to: '/tasks',
-    tone: 'blue',
+    tone: 'accent',
   },
   {
     label: '24h 异常任务',
     value: abnormalTasks.value,
     hint: abnormalTasks.value > 0 ? '点击查看任务记录' : '运行平稳',
-    icon: AlertTriangle,
     to: '/tasks',
-    tone: abnormalTasks.value > 0 ? 'warn' : 'ok',
+    tone: abnormalTasks.value > 0 ? 'danger' : 'ok',
   },
 ])
 
@@ -245,22 +237,27 @@ const lastUpdatedLabel = computed(() =>
 
 <template>
   <div class="overview">
-    <PageHeader
-      eyebrow="Operations"
-      title="运行概览"
-      description="主机、终端与任务的最新态势。所有数字均来自服务端实时 API。"
-    >
-      <template #actions>
-        <span v-if="lastUpdatedLabel" class="refresh-hint">更新于 {{ lastUpdatedLabel }}</span>
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="refreshing" @click="load(true)">
+    <div class="toolbar overview-toolbar">
+      <div class="toolbar-group">
+        <span v-if="lastUpdatedLabel" class="updated-hint mono">更新于 {{ lastUpdatedLabel }}</span>
+      </div>
+      <div class="toolbar-group">
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm"
+          aria-label="刷新"
+          :disabled="refreshing"
+          @click="load(true)"
+        >
           <RefreshCw :size="13" :class="{ spin: refreshing }" />
           刷新
         </button>
-      </template>
-    </PageHeader>
+      </div>
+    </div>
 
     <ErrorNote
       v-if="loadError"
+      class="overview-error"
       :message="loadError"
       detail="请确认后端服务可访问，或重新连接访问令牌。"
       retryable
@@ -272,22 +269,21 @@ const lastUpdatedLabel = computed(() =>
     </div>
 
     <template v-else>
-      <section class="stat-grid">
-        <RouterLink v-for="stat in stats" :key="stat.label" :to="stat.to" class="stat-card card" :class="`tone-${stat.tone}`">
-          <div class="stat-top">
+      <section class="stat-strip" aria-label="运行概览统计">
+        <RouterLink v-for="stat in stats" :key="stat.label" :to="stat.to" class="stat-cell">
+          <span class="stat-head">
             <span class="stat-label">{{ stat.label }}</span>
-            <span class="stat-icon"><component :is="stat.icon" :size="15" /></span>
-          </div>
+            <span class="stat-dot" :class="`tone-${stat.tone}`" aria-hidden="true" />
+          </span>
           <strong class="stat-number">{{ stat.value }}</strong>
           <span class="stat-hint">{{ stat.hint }}</span>
-          <span class="stat-link">查看 <ArrowRight :size="11" /></span>
         </RouterLink>
       </section>
 
       <div class="overview-grid">
         <section class="card recent-panel">
           <div class="panel-header">
-            <div>
+            <div class="panel-head-text">
               <h2 class="panel-title"><ListChecks :size="15" /> 近期任务</h2>
               <p class="panel-sub">最近提交的命令任务，按创建时间排序。</p>
             </div>
@@ -316,9 +312,9 @@ const lastUpdatedLabel = computed(() =>
               <thead>
                 <tr>
                   <th>命令</th>
-                  <th>主机</th>
+                  <th class="col-secondary">主机</th>
                   <th>状态</th>
-                  <th>提交时间</th>
+                  <th class="col-tertiary">提交时间</th>
                   <th aria-label="操作" />
                 </tr>
               </thead>
@@ -330,14 +326,14 @@ const lastUpdatedLabel = computed(() =>
                     </RouterLink>
                     <span v-if="task.purpose" class="purpose">{{ task.purpose }}</span>
                   </td>
-                  <td>
+                  <td class="col-secondary">
                     <span class="host-cell">{{ hostName(task.host_id) }}</span>
                     <span class="term-cell">{{ terminalTitle(task.terminal_id) }}</span>
                   </td>
                   <td><StatusBadge :status="task.status" kind="task" :pulse="isTaskActive(task.status)" /></td>
-                  <td class="time-cell">
+                  <td class="time-cell col-tertiary">
                     <span>{{ relativeTime(task.created_at) }}</span>
-                    <span class="tiny dim nowrap">{{ formatDateTime(task.created_at) }}</span>
+                    <span class="tiny dim nowrap mono">{{ formatDateTime(task.created_at) }}</span>
                   </td>
                   <td class="cell-actions">
                     <RouterLink :to="`/tasks/${task.id}`" class="btn btn-ghost btn-xs">详情</RouterLink>
@@ -428,160 +424,158 @@ const lastUpdatedLabel = computed(() =>
 </template>
 
 <style scoped>
-.refresh-hint {
-  font-size: 10.5px;
-  color: var(--faint);
+.overview {
+  min-width: 0;
+}
+
+.overview-toolbar {
+  min-height: 40px;
+  margin-bottom: 10px;
+}
+
+.updated-hint {
+  font-size: 11px;
+  color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
 
-.stat-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 13px;
-  margin-bottom: 16px;
-}
-
-.stat-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  padding: 15px 16px 13px;
-  text-decoration: none;
-  color: var(--text);
-  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
-  overflow: hidden;
-}
-.stat-card::after {
-  content: '';
-  position: absolute;
-  right: -30px;
-  top: -30px;
-  width: 100px;
-  height: 100px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(34, 211, 238, 0.12), transparent 70%);
-  pointer-events: none;
-}
-.stat-card:hover {
-  transform: translateY(-2px);
-  border-color: var(--line-strong);
-  box-shadow: 0 22px 40px -30px rgba(0, 0, 0, 1);
-}
-
-.stat-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.overview-error {
   margin-bottom: 10px;
 }
-.stat-label {
-  font-size: 11.5px;
-  color: var(--muted);
-  font-weight: 600;
+
+.stat-strip {
+  margin-bottom: 12px;
 }
-.stat-icon {
-  width: 27px;
-  height: 27px;
-  display: grid;
-  place-items: center;
-  border-radius: 8px;
-  background: rgba(34, 211, 238, 0.08);
-  color: var(--accent);
-  border: 1px solid rgba(34, 211, 238, 0.14);
+
+.stat-cell {
+  transition: transform var(--dur-1) var(--ease);
+}
+
+.stat-cell:active {
+  transform: scale(0.995);
+}
+
+.stat-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.stat-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.stat-dot {
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: var(--text-3);
+}
+
+.stat-dot.tone-ok {
+  background: var(--success);
+}
+
+.stat-dot.tone-accent {
+  background: var(--accent);
+}
+
+.stat-dot.tone-danger {
+  background: var(--danger);
+}
+
+.stat-cell .stat-number {
+  margin: 1px 0;
+  color: var(--text-1);
 }
 
 .stat-hint {
-  display: block;
-  margin-top: 4px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 10.5px;
-  color: var(--faint);
-}
-.stat-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  margin-top: 11px;
-  font-size: 10px;
-  color: var(--faint);
-  opacity: 0;
-  transition: opacity 0.14s ease;
-}
-.stat-card:hover .stat-link {
-  opacity: 1;
-  color: var(--accent);
-}
-
-.tone-warn .stat-icon {
-  color: var(--warn);
-  border-color: rgba(251, 191, 36, 0.18);
-  background: rgba(251, 191, 36, 0.07);
-}
-.tone-ok .stat-icon {
-  color: var(--ok);
-  border-color: rgba(52, 211, 153, 0.18);
-  background: rgba(52, 211, 153, 0.07);
-}
-.tone-blue .stat-icon {
-  color: #7dd3fc;
-  border-color: rgba(56, 189, 248, 0.18);
-  background: rgba(56, 189, 248, 0.08);
+  color: var(--text-3);
 }
 
 .overview-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.65fr) minmax(290px, 0.9fr);
-  gap: 16px;
+  grid-template-columns: minmax(0, 1.65fr) minmax(280px, 0.9fr);
+  gap: 12px;
   align-items: start;
 }
 
 .recent-panel {
   min-width: 0;
+  overflow: hidden;
 }
+
+.panel-head-text {
+  min-width: 0;
+}
+
 .recent-empty {
-  padding: 16px;
+  padding: 12px;
 }
 
 .cmd-cell {
   max-width: 320px;
   min-width: 180px;
 }
+
 .cmd-link {
   display: block;
-  color: var(--text);
-  font-size: 11.5px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--text-1);
+  font-size: 12px;
 }
+
 .cmd-link:hover {
   color: var(--accent);
 }
+
 .purpose {
   display: block;
-  margin-top: 3px;
-  font-size: 10.5px;
-  color: var(--faint);
+  margin-top: 2px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 10.5px;
+  color: var(--text-3);
 }
+
 .host-cell {
   display: block;
   font-size: 11.5px;
+  color: var(--text-2);
 }
+
 .term-cell {
   display: block;
   margin-top: 2px;
   font-size: 10px;
-  color: var(--faint);
+  color: var(--text-3);
 }
+
 .time-cell {
   white-space: nowrap;
 }
+
 .time-cell span {
   display: block;
   font-size: 11px;
 }
+
 .time-cell .tiny {
   margin-top: 2px;
 }
@@ -589,58 +583,81 @@ const lastUpdatedLabel = computed(() =>
 .side-column {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
+  min-width: 0;
+}
+
+.quick-panel,
+.guide-panel {
+  overflow: hidden;
 }
 
 .quick-list {
-  padding: 7px;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  padding: 6px;
 }
+
 .quick-item {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 10px;
-  border-radius: 8px;
-  color: var(--text);
-  transition: background 0.13s ease;
+  padding: 8px 10px;
+  border-radius: var(--radius-12);
+  color: var(--text-1);
+  transition:
+    background-color var(--dur-2) var(--ease),
+    transform var(--dur-1) var(--ease);
 }
+
 .quick-item:hover {
-  background: rgba(34, 211, 238, 0.055);
+  background: var(--surface-hover);
+  color: var(--text-1);
 }
+
+.quick-item:active {
+  transform: scale(0.99);
+}
+
 .quick-icon {
-  width: 29px;
-  height: 29px;
-  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  flex: none;
   display: grid;
   place-items: center;
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   color: var(--accent);
-  background: rgba(34, 211, 238, 0.07);
-  border: 1px solid rgba(34, 211, 238, 0.13);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
 }
+
 .quick-text {
   flex: 1;
   min-width: 0;
 }
+
 .quick-text strong {
   display: block;
   font-size: 12px;
   font-weight: 600;
+  color: var(--text-1);
 }
+
 .quick-text small {
   display: block;
   margin-top: 2px;
-  color: var(--faint);
-  font-size: 10.2px;
+  font-size: 10.5px;
   line-height: 1.45;
+  color: var(--text-3);
 }
+
 .quick-arrow {
-  color: var(--faint);
-  flex-shrink: 0;
+  flex: none;
+  color: var(--text-3);
+  transition: color var(--dur-2) var(--ease);
 }
+
 .quick-item:hover .quick-arrow {
   color: var(--accent);
 }
@@ -648,72 +665,66 @@ const lastUpdatedLabel = computed(() =>
 .guide-steps {
   list-style: none;
   margin: 0;
-  padding: 14px 17px;
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 13px;
+  gap: 11px;
 }
+
 .guide-steps li {
   display: flex;
   gap: 10px;
 }
+
 .step-num {
   width: 20px;
   height: 20px;
-  flex-shrink: 0;
-  border-radius: 6px;
+  flex: none;
   display: grid;
   place-items: center;
+  border-radius: var(--radius-6);
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
   font-family: var(--font-mono);
   font-size: 10px;
-  color: var(--accent);
-  background: rgba(34, 211, 238, 0.08);
-  border: 1px solid rgba(34, 211, 238, 0.16);
+  line-height: 1;
 }
+
 .guide-steps strong {
   display: block;
   font-size: 11.5px;
   font-weight: 600;
+  color: var(--text-1);
 }
+
 .guide-steps p {
   margin: 3px 0 0;
   font-size: 10.5px;
-  color: var(--faint);
   line-height: 1.6;
+  color: var(--text-3);
 }
+
 .guide-foot {
   display: flex;
   align-items: center;
   gap: 7px;
   flex-wrap: wrap;
-  padding: 10px 17px 14px;
-  border-top: 1px solid var(--line);
-  font-size: 10px;
-  color: var(--faint);
+  padding: 9px 14px 12px;
+  border-top: 1px solid var(--line-1);
+  font-size: 10.5px;
+  color: var(--text-3);
 }
 
-@media (max-width: 1200px) {
-  .stat-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+@media (max-width: 1080px) {
   .overview-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
 @media (max-width: 560px) {
-  .stat-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 9px;
-  }
-  .stat-card {
-    padding: 12px 13px;
-  }
-  .stat-number {
-    font-size: 21px;
-  }
-  .stat-link {
-    display: none;
+  .side-column {
+    gap: 10px;
   }
 }
 </style>

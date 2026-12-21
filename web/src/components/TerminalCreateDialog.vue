@@ -96,7 +96,7 @@ function submit() {
         </label>
 
         <div v-if="selected" class="target-preview">
-          <div class="preview-icon"><SquareTerminal :size="16" /></div>
+          <div class="preview-icon"><SquareTerminal :size="15" /></div>
           <div class="preview-body">
             <strong class="mono">{{ selectedHost?.address }}:{{ selectedHost?.port }}</strong>
             <span>{{ selected.username }}@{{ selectedHost?.name ?? '未知主机' }} · {{ selected.name }}</span>
@@ -135,22 +135,22 @@ function submit() {
 <style scoped>
 .target-preview {
   display: flex;
-  gap: 11px;
-  padding: 12px 13px;
-  border-radius: 9px;
-  border: 1px solid var(--line);
-  background: rgba(34, 211, 238, 0.04);
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-12);
+  border: 1px solid var(--line-1);
+  background: var(--surface-2);
 }
 .preview-icon {
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   color: var(--accent);
-  background: rgba(34, 211, 238, 0.08);
-  border: 1px solid rgba(34, 211, 238, 0.18);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
 }
 .preview-body {
   display: flex;
@@ -160,19 +160,23 @@ function submit() {
 }
 .preview-body strong {
   font-size: 12px;
+  font-weight: 600;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
 }
 .preview-body span {
-  font-size: 10.5px;
-  color: var(--muted);
+  font-size: 11px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
 }
 .preview-body .tiny {
-  color: var(--faint);
+  color: var(--text-3);
 }
 
 .form-actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  padding-top: 4px;
+  padding-top: 2px;
 }
 </style>

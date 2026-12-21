@@ -1,12 +1,10 @@
 <script setup lang="ts">
-import { Loader2 } from 'lucide-vue-next'
-
 withDefaults(defineProps<{ label?: string; rows?: number }>(), { label: '加载中…', rows: 0 })
 </script>
 
 <template>
   <div class="loading-block" role="status" aria-live="polite">
-    <Loader2 class="spin" :size="17" />
+    <span class="spinner" aria-hidden="true" />
     <span>{{ label }}</span>
   </div>
 </template>
@@ -16,9 +14,9 @@ withDefaults(defineProps<{ label?: string; rows?: number }>(), { label: '加载�
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  padding: 34px 16px;
-  color: var(--muted);
-  font-size: 12.5px;
+  gap: 8px;
+  padding: 20px 12px;
+  color: var(--text-2);
+  font-size: 12px;
 }
 </style>

@@ -47,11 +47,11 @@ bash scripts/build.sh --skip-frontend
 指定版本号（写入启动横幅与 `/healthz`，发版流水线使用）：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -AllPlatforms -SkipFrontend -Version 0.3.0
+powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -AllPlatforms -SkipFrontend -Version 0.4.0
 ```
 
 ```bash
-bash scripts/build.sh --all --skip-frontend --version 0.3.0
+bash scripts/build.sh --all --skip-frontend --version 0.4.0
 ```
 
 不传 `-Version` / `--version` 时，构建直接使用 `internal/core/types.go` 中的 `core.Version`；传入时在 ldflags `-s -w` 之后追加 `-X agent-ssh-proxy/internal/core.Version=<版本>` 覆盖该值。`core.Version` 必须保持为包级 `var`（linker 的 `-X` 只作用于变量）。
@@ -79,11 +79,11 @@ bash scripts/build.sh --all --skip-frontend --version 0.3.0
 
 1. **bump 版本并写发版说明**：把 `internal/core/types.go` 的 `core.Version` 改成新版本（不带 `v` 前缀），并在 [CHANGELOG.md](../CHANGELOG.md) 增加 `## [<版本>] - <日期>` 段落。
 2. **合入 main**：把上述改动提交并合入 `main`。
-3. **打 tag 并推送**：tag 名为 `v<版本>`（如 `v0.3.0`），指向 `main` 上包含该版本改动的提交：
+3. **打 tag 并推送**：tag 名为 `v<版本>`（如 `v0.4.0`），指向 `main` 上包含该版本改动的提交：
 
    ```bash
-   git tag v0.3.0
-   git push origin v0.3.0
+   git tag v0.4.0
+   git push origin v0.4.0
    ```
 
 4. **CI 校验**（任一失败都不会创建 Release）：
@@ -94,7 +94,7 @@ bash scripts/build.sh --all --skip-frontend --version 0.3.0
 5. **构建与测试**：安装 Go（版本取自 `go.mod`）与 Node.js 24，执行 `npm ci`、`npm run build`、`go test ./...`、`go vet ./...`，再用 `bash scripts/build.sh --all --skip-frontend --version <版本>` 交叉编译六平台（版本经 ldflags 注入）。产物文件名校验与本地构建一致：只能是 `agent-ssh-proxy` 或 `agent-ssh-proxy.exe`。
 6. **打包与发布**：把 `dist/<平台>-<架构>/` 逐平台压缩为 `agent-ssh-proxy-<平台>-<架构>.zip`（zip 内保留 `<平台>-<架构>/agent-ssh-proxy[.exe]` 目录结构），然后用 `gh release create` 创建 tag 对应的 GitHub Release：标题为 tag 名，正文为 changelog 段落，附件为六个 zip。
 
-版本号含 `-` 后缀（如 `v0.3.0-rc.1`）时发布为 prerelease（GitHub 标记为预发布，不会成为 `latest`）；否则为正式发布。
+版本号含 `-` 后缀（如 `v0.4.0-rc.1`）时发布为 prerelease（GitHub 标记为预发布，不会成为 `latest`）；否则为正式发布。
 
 **命名例外**：Release 附件 `agent-ssh-proxy-<平台>-<架构>.zip` 是唯一允许文件名携带平台/架构信息的地方，因为附件必须可区分平台。构建产物与其它打包文件仍遵循上面的命名契约，不带平台或版本后缀。
 

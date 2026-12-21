@@ -16,7 +16,6 @@ import {
   SquareTerminal,
   UserRound,
 } from 'lucide-vue-next'
-import PageHeader from '../components/PageHeader.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import ErrorNote from '../components/ErrorNote.vue'
 import EmptyState from '../components/EmptyState.vue'
@@ -182,14 +181,34 @@ onMounted(async () => {
 
 <template>
   <div class="task-detail">
-    <div class="back-row">
-      <RouterLink to="/tasks" class="back-link">
-        <ArrowLeft :size="14" /> 返回任务列表
-      </RouterLink>
-      <button type="button" class="btn btn-ghost btn-sm" :disabled="refreshing" @click="load(true)">
-        <RefreshCw :size="13" :class="{ spin: refreshing }" />
-        刷新
-      </button>
+    <div class="toolbar detail-toolbar">
+      <div class="toolbar-group">
+        <RouterLink to="/tasks" class="btn btn-ghost">
+          <ArrowLeft :size="14" /> 返回任务列表
+        </RouterLink>
+        <template v-if="task">
+          <span class="pill solid mono">{{ shortId(task.id, 14) }}</span>
+          <StatusBadge :status="task.status" kind="task" :pulse="active" />
+        </template>
+      </div>
+      <div class="toolbar-group">
+        <CopyButton v-if="task" :text="task.id" label="复制任务 ID" />
+        <button type="button" class="btn btn-ghost" :disabled="refreshing" @click="load(true)">
+          <RefreshCw :size="13" :class="{ spin: refreshing }" />
+          刷新
+        </button>
+        <button
+          v-if="task && active"
+          type="button"
+          class="btn btn-danger"
+          :disabled="interrupting"
+          @click="interrupt"
+        >
+          <Loader2 v-if="interrupting" :size="13" class="spin" />
+          <OctagonX v-else :size="13" />
+          中断任务
+        </button>
+      </div>
     </div>
 
     <div v-if="loading" class="card">
@@ -210,23 +229,6 @@ onMounted(async () => {
     </EmptyState>
 
     <template v-else-if="task">
-      <PageHeader :title="`任务 ${shortId(task.id, 14)}`" description="异步任务详情与只读输出。">
-        <template #actions>
-          <CopyButton :text="task.id" label="复制任务 ID" />
-          <button
-            v-if="active"
-            type="button"
-            class="btn btn-danger btn-sm"
-            :disabled="interrupting"
-            @click="interrupt"
-          >
-            <Loader2 v-if="interrupting" :size="13" class="spin" />
-            <OctagonX v-else :size="13" />
-            中断任务
-          </button>
-        </template>
-      </PageHeader>
-
       <div class="status-banner card" :class="{ active }">
         <div class="banner-main">
           <StatusBadge :status="task.status" kind="task" :pulse="active" />
@@ -285,34 +287,34 @@ onMounted(async () => {
             <h2 class="panel-title"><Info :size="15" /> 任务信息</h2>
           </div>
           <dl class="meta-list">
-            <div>
+            <div class="meta-row">
               <dt><Server :size="12" /> 主机</dt>
               <dd>
                 <RouterLink to="/hosts">{{ host?.name ?? shortId(task.host_id) }}</RouterLink>
-                <span v-if="host" class="mono tiny dim">{{ host.address }}:{{ host.port }}</span>
+                <span v-if="host" class="mono meta-sub">{{ host.address }}:{{ host.port }}</span>
               </dd>
             </div>
-            <div>
+            <div class="meta-row">
               <dt><SquareTerminal :size="12" /> 终端</dt>
               <dd>
                 <RouterLink :to="`/terminals?select=${encodeURIComponent(task.terminal_id)}`">
                   {{ terminal?.title || shortId(task.terminal_id) }}
                 </RouterLink>
-                <span class="mono tiny dim">{{ shortId(task.terminal_id, 12) }}</span>
+                <span class="mono meta-sub">{{ shortId(task.terminal_id, 12) }}</span>
               </dd>
             </div>
-            <div>
+            <div class="meta-row">
               <dt><UserRound :size="12" /> 执行者</dt>
               <dd>
                 <span class="mono">{{ task.actor_id }}</span>
-                <span class="mono tiny dim">agent: {{ task.agent_id }}</span>
+                <span class="mono meta-sub">agent: {{ task.agent_id }}</span>
               </dd>
             </div>
-            <div>
+            <div class="meta-row">
               <dt><Clock3 :size="12" /> 耗时</dt>
               <dd>
                 <span>{{ formatDuration(task.started_at, task.finished_at) }}</span>
-                <span v-if="task.started_at" class="tiny dim">开始于 {{ formatDateTime(task.started_at) }}</span>
+                <span v-if="task.started_at" class="meta-sub">开始于 {{ formatDateTime(task.started_at) }}</span>
               </dd>
             </div>
           </dl>
@@ -321,7 +323,7 @@ onMounted(async () => {
               <span class="timeline-dot" />
               <div>
                 <span class="timeline-label">{{ item.label }}</span>
-                <span class="timeline-value num">{{ item.value ? formatDateTime(item.value) : '—' }}</span>
+                <span class="timeline-value mono">{{ item.value ? formatDateTime(item.value) : '—' }}</span>
               </div>
             </div>
           </div>
@@ -339,7 +341,7 @@ onMounted(async () => {
           </div>
           <div class="output-flags">
             <span v-if="active" class="badge accent"><Loader2 :size="10" class="spin" /> 增量同步中</span>
-            <span v-else-if="task.status === 'succeeded'" class="badge"><CheckCircle2 :size="10" /> 已完成</span>
+            <span v-else-if="task.status === 'succeeded'" class="badge ok"><CheckCircle2 :size="10" /> 已完成</span>
             <span v-if="task.output_truncated" class="badge warn" title="服务端只保留了最近的部分原始输出">
               服务端输出已截断
             </span>
@@ -363,22 +365,8 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.back-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 15px;
-}
-.back-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  color: var(--muted);
-}
-.back-link:hover {
-  color: var(--accent);
+.toolbar {
+  min-height: 40px;
 }
 
 .status-banner {
@@ -386,13 +374,12 @@ onMounted(async () => {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 14px 17px;
-  margin-bottom: 14px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
   flex-wrap: wrap;
 }
 .status-banner.active {
-  border-color: rgba(34, 211, 238, 0.22);
-  background: linear-gradient(90deg, rgba(34, 211, 238, 0.06), rgba(11, 17, 24, 0.68));
+  border-color: var(--accent-line);
 }
 .banner-main {
   display: flex;
@@ -408,11 +395,12 @@ onMounted(async () => {
 }
 .banner-text strong {
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 600;
+  color: var(--text-1);
 }
 .banner-text span {
-  font-size: 10.5px;
-  color: var(--faint);
+  font-size: 11px;
+  color: var(--text-3);
   line-height: 1.5;
 }
 .banner-exit {
@@ -422,30 +410,29 @@ onMounted(async () => {
   gap: 1px;
 }
 .banner-exit span {
-  font-size: 9.5px;
-  color: var(--faint);
-  letter-spacing: 0.06em;
+  font-size: 10px;
+  color: var(--text-3);
 }
 .banner-exit strong {
   font-size: 16px;
-  color: var(--muted);
+  color: var(--text-2);
 }
 .banner-exit strong.ok {
-  color: var(--ok);
+  color: var(--success);
 }
 .banner-exit strong.bad {
   color: var(--danger);
 }
 
 .unknown-note {
-  margin-bottom: 13px;
+  margin-bottom: 12px;
 }
 
 .detail-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.85fr);
-  gap: 14px;
-  margin-bottom: 14px;
+  gap: 12px;
+  margin-bottom: 12px;
   align-items: start;
 }
 
@@ -454,62 +441,78 @@ onMounted(async () => {
   min-width: 0;
 }
 .command-code {
-  margin: 14px 16px 0;
+  margin: 12px 14px 0;
   max-height: 230px;
 }
 .purpose-row {
   display: flex;
   gap: 10px;
-  padding: 12px 17px 16px;
-  font-size: 11.5px;
-  color: var(--muted);
+  padding: 10px 14px 14px;
+  font-size: 12px;
+  color: var(--text-2);
 }
 .detail-label {
   flex-shrink: 0;
-  color: var(--faint);
+  color: var(--text-3);
   font-size: 10.5px;
   letter-spacing: 0.04em;
 }
 
 .meta-list {
-  margin: 0;
-  padding: 12px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 11px;
+  margin: 12px 14px 0;
+  padding: 0 10px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-12);
+  background: var(--surface-1);
 }
-.meta-list > div {
+.meta-row {
   display: flex;
-  flex-direction: column;
-  gap: 3px;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 2px;
+  border-bottom: 1px solid var(--line-1);
 }
-.meta-list dt {
+.meta-row:last-child {
+  border-bottom: none;
+}
+.meta-row dt {
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: 10px;
-  color: var(--faint);
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-3);
 }
-.meta-list dd {
+.meta-row dd {
   margin: 0;
   display: flex;
   flex-direction: column;
+  align-items: flex-end;
   gap: 2px;
-  font-size: 12px;
+  min-width: 0;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
 }
-.meta-list dd a {
-  color: var(--text);
+.meta-row dd a {
+  color: var(--text-1);
   font-weight: 500;
 }
-.meta-list dd a:hover {
+.meta-row dd a:hover {
   color: var(--accent);
+}
+.meta-sub {
+  font-size: 10px;
+  color: var(--text-3);
 }
 
 .timeline {
   display: flex;
-  gap: 0;
-  border-top: 1px solid var(--line);
-  padding: 12px 16px 15px;
+  border-top: 1px solid var(--line-1);
+  padding: 10px 14px 12px;
 }
 .timeline-item {
   flex: 1;
@@ -525,14 +528,14 @@ onMounted(async () => {
   top: 12px;
   width: calc(100% - 10px);
   height: 1px;
-  background: var(--line);
+  background: var(--line-1);
 }
 .timeline-dot {
   width: 5px;
   height: 5px;
   margin-top: 5px;
-  border-radius: 50%;
-  background: var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--line-3);
   position: relative;
   z-index: 1;
   flex-shrink: 0;
@@ -544,33 +547,35 @@ onMounted(async () => {
   min-width: 0;
 }
 .timeline-label {
-  font-size: 9.5px;
-  color: var(--faint);
+  font-size: 10px;
+  color: var(--text-3);
 }
 .timeline-value {
-  font-size: 9.5px;
-  color: var(--muted);
+  font-size: 10px;
+  color: var(--text-2);
   white-space: nowrap;
 }
 
 .output-panel {
-  padding-bottom: 14px;
+  padding-bottom: 12px;
 }
 .output-wrap {
-  padding: 0 14px;
+  padding: 12px 14px 0;
 }
 .output-flags {
   display: flex;
-  gap: 7px;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .detail-foot {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 14px 2px 0;
-  font-size: 9.5px;
-  color: var(--faint);
+  gap: 3px;
+  padding: 12px 2px 0;
+  font-size: 10px;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 960px) {
@@ -579,10 +584,26 @@ onMounted(async () => {
   }
   .timeline {
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
   }
   .timeline-item:not(:last-child)::after {
     display: none;
+  }
+}
+@media (max-width: 620px) {
+  .detail-toolbar {
+    align-items: flex-start;
+  }
+  .meta-row {
+    flex-direction: column;
+    gap: 3px;
+  }
+  .meta-row dd {
+    align-items: flex-start;
+    text-align: left;
+  }
+  .timeline-value {
+    white-space: normal;
   }
 }
 </style>

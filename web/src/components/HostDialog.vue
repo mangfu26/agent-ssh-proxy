@@ -68,7 +68,7 @@ function submit() {
     @close="emit('close')"
   >
     <form class="form-stack" @submit.prevent="submit">
-      <div class="form-grid">
+      <div class="form-grid host-form-grid">
         <label class="field">
           <span class="field-label">主机名称 <span class="req">*</span></span>
           <input v-model="name" class="input" placeholder="例如：生产 Web 节点" maxlength="120" />
@@ -117,19 +117,23 @@ function submit() {
 </template>
 
 <style scoped>
+.host-form-grid {
+  grid-template-columns: minmax(0, 1fr) 92px;
+}
 .host-key-row {
-  padding: 11px 13px;
-  border-radius: 9px;
-  border: 1px solid var(--line);
-  background: rgba(6, 10, 15, 0.5);
+  padding: 10px 12px;
+  border-radius: var(--radius-12);
+  border: 1px solid var(--line-1);
+  background: var(--surface-2);
 }
 .host-key-head {
   display: flex;
   align-items: center;
   gap: 6px;
   font-size: 11px;
-  color: var(--muted);
-  margin-bottom: 7px;
+  font-weight: 600;
+  color: var(--text-2);
+  margin-bottom: 6px;
 }
 .host-key-head svg {
   color: var(--accent);
@@ -139,13 +143,13 @@ function submit() {
   font-family: var(--font-mono);
   font-size: 11px;
   line-height: 1.55;
-  color: var(--text);
+  color: var(--text-1);
   overflow-wrap: anywhere;
 }
 .host-key-row p {
-  margin: 7px 0 0;
+  margin: 6px 0 0;
   font-size: 10.5px;
-  color: var(--faint);
+  color: var(--text-3);
   line-height: 1.55;
 }
 
@@ -153,6 +157,15 @@ function submit() {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  padding-top: 4px;
+  padding-top: 2px;
+}
+
+@media (max-width: 560px) {
+  .host-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .host-form-grid .span-2 {
+    grid-column: auto;
+  }
 }
 </style>

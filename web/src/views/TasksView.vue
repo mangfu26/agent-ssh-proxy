@@ -7,13 +7,15 @@ import {
   ListChecks,
   RefreshCw,
   Search,
+  SquareTerminal,
   TerminalSquare,
 } from 'lucide-vue-next'
-import PageHeader from '../components/PageHeader.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorNote from '../components/ErrorNote.vue'
 import LoadingBlock from '../components/LoadingBlock.vue'
+import OutputViewer from '../components/OutputViewer.vue'
+import CopyButton from '../components/CopyButton.vue'
 import { api } from '../api/endpoints'
 import type { Host, Task, Terminal } from '../api/types'
 import { errorMessage } from '../lib/toast'
@@ -32,6 +34,8 @@ const statusFilter = ref('')
 const hostFilter = ref('')
 const terminalFilter = ref('')
 const search = ref('')
+
+const selectedId = ref('')
 
 const hostMap = computed(() => new Map(hosts.value.map((host) => [host.id, host])))
 const terminalMap = computed(() => new Map(terminals.value.map((terminal) => [terminal.id, terminal])))
@@ -62,6 +66,21 @@ const filteredTasks = computed(() => {
 })
 
 const activeCount = computed(() => tasks.value.filter((task) => isTaskActive(task.status)).length)
+
+const selectedTask = computed(
+  () => tasks.value.find((task) => task.id === selectedId.value) ?? null,
+)
+
+function selectTask(id: string): void {
+  selectedId.value = id
+}
+
+function ensureSelection(): void {
+  if (filteredTasks.value.some((task) => task.id === selectedId.value)) return
+  selectedId.value = filteredTasks.value[0]?.id ?? ''
+}
+
+watch(filteredTasks, ensureSelection, { immediate: true })
 
 function hostName(id?: string | null): string {
   if (!id) return '—'
@@ -226,13 +245,11 @@ onMounted(async () => {
 
 <template>
   <div class="tasks-view">
-    <PageHeader
-      eyebrow="Execution"
-      title="任务"
-      description="所有通过终端提交的命令任务。任务异步执行，结果与输出均来自服务端记录。"
-    >
-      <template #actions>
-        <span v-if="activeCount > 0" class="badge accent">{{ activeCount }} 个进行中</span>
+    <div class="toolbar">
+      <div class="toolbar-group">
+        <span v-if="activeCount > 0" class="pill accent">{{ activeCount }} 个进行中</span>
+      </div>
+      <div class="toolbar-group">
         <button type="button" class="btn btn-ghost btn-sm" :disabled="refreshing" @click="load(true)">
           <RefreshCw :size="13" :class="{ spin: refreshing }" />
           刷新
@@ -240,8 +257,8 @@ onMounted(async () => {
         <RouterLink to="/terminals?new=1" class="btn btn-primary btn-sm">
           <TerminalSquare :size="14" /> 新建终端
         </RouterLink>
-      </template>
-    </PageHeader>
+      </div>
+    </div>
 
     <div class="filter-bar">
       <label class="field">
@@ -288,92 +305,160 @@ onMounted(async () => {
 
     <ErrorNote v-if="loadError" :message="loadError" detail="无法获取任务列表。" retryable @retry="load()" />
 
-    <div v-if="loading" class="card">
+    <div v-if="loading" class="card tasks-fill">
       <LoadingBlock label="正在加载任务…" />
     </div>
 
     <template v-else-if="!loadError">
-      <EmptyState
-        v-if="tasks.length === 0 && !hasFilters"
-        title="还没有任务"
-        description="在终端页面向主机提交命令后，任务状态、退出码与输出都会记录在这里。"
-      >
-        <template #icon><ListChecks :size="22" /></template>
-        <template #action>
-          <RouterLink to="/terminals" class="btn btn-primary">
-            <TerminalSquare :size="14" /> 前往终端
-          </RouterLink>
-          <RouterLink to="/hosts" class="btn btn-ghost">配置主机</RouterLink>
-        </template>
-      </EmptyState>
+      <div v-if="tasks.length === 0 && !hasFilters" class="tasks-empty">
+        <EmptyState
+          title="还没有任务"
+          description="在终端页面向主机提交命令后，任务状态、退出码与输出都会记录在这里。"
+        >
+          <template #icon><ListChecks :size="22" /></template>
+          <template #action>
+            <RouterLink to="/terminals" class="btn">
+              <TerminalSquare :size="14" /> 前往终端
+            </RouterLink>
+            <RouterLink to="/hosts" class="btn btn-ghost">配置主机</RouterLink>
+          </template>
+        </EmptyState>
+      </div>
 
-      <EmptyState
-        v-else-if="filteredTasks.length === 0"
-        title="没有匹配的任务"
-        description="当前筛选条件下没有任务。清除筛选或调整搜索关键词后再试。"
-      >
-        <template #icon><Search :size="22" /></template>
-        <template #action>
-          <button type="button" class="btn btn-ghost" @click="clearFilters">清除筛选</button>
-        </template>
-      </EmptyState>
+      <div v-else-if="filteredTasks.length === 0" class="tasks-empty">
+        <EmptyState
+          title="没有匹配的任务"
+          description="当前筛选条件下没有任务。清除筛选或调整搜索关键词后再试。"
+        >
+          <template #icon><Search :size="22" /></template>
+          <template #action>
+            <button type="button" class="btn btn-ghost" @click="clearFilters">清除筛选</button>
+          </template>
+        </EmptyState>
+      </div>
 
-      <div v-else class="card">
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>命令 / 目的</th>
-                <th>主机 / 终端</th>
-                <th>状态</th>
-                <th>退出码</th>
-                <th>执行者</th>
-                <th>创建时间</th>
-                <th class="cell-actions">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="task in filteredTasks" :key="task.id">
-                <td class="command-cell">
-                  <RouterLink :to="`/tasks/${task.id}`" class="command-link mono">
-                    {{ commandPreview(task.command) }}
-                  </RouterLink>
-                  <span class="purpose-line">{{ task.purpose || '未填写目的' }}</span>
-                </td>
-                <td class="target-cell">
-                  <span>{{ hostName(task.host_id) }}</span>
-                  <span class="tiny dim">{{ terminalName(task.terminal_id) }}</span>
-                </td>
-                <td>
-                  <StatusBadge :status="task.status" kind="task" :pulse="isTaskActive(task.status)" />
-                </td>
-                <td>
+      <div v-else class="tasks-split">
+        <div class="card table-card">
+          <div class="table-wrap">
+            <table class="data-table tasks-table">
+              <thead>
+                <tr>
+                  <th>命令 / 目的</th>
+                  <th class="col-secondary">主机 / 终端</th>
+                  <th>状态</th>
+                  <th class="col-tertiary">退出码</th>
+                  <th class="col-tertiary">执行者</th>
+                  <th class="col-secondary">创建时间</th>
+                  <th class="cell-actions">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="task in filteredTasks"
+                  :key="task.id"
+                  class="task-row"
+                  :class="{ selected: selectedId === task.id }"
+                  @click="selectTask(task.id)"
+                >
+                  <td class="command-cell">
+                    <button
+                      type="button"
+                      class="command-link mono"
+                      :title="commandPreview(task.command)"
+                      :aria-label="`预览命令：${commandPreview(task.command)}`"
+                      @click.stop="selectTask(task.id)"
+                    >
+                      {{ commandPreview(task.command) }}
+                    </button>
+                    <span class="purpose-line">{{ task.purpose || '未填写目的' }}</span>
+                  </td>
+                  <td class="target-cell col-secondary">
+                    <span class="target-host">{{ hostName(task.host_id) }}</span>
+                    <span class="target-terminal mono">{{ terminalName(task.terminal_id) }}</span>
+                  </td>
+                  <td>
+                    <StatusBadge :status="task.status" kind="task" :pulse="isTaskActive(task.status)" />
+                  </td>
+                  <td class="col-tertiary">
+                    <span
+                      class="exit-code mono"
+                      :class="{
+                        ok: task.exit_code === 0,
+                        bad: typeof task.exit_code === 'number' && task.exit_code !== 0,
+                      }"
+                    >
+                      {{ task.exit_code === null || task.exit_code === undefined ? '—' : task.exit_code }}
+                    </span>
+                  </td>
+                  <td class="actor-cell col-tertiary">
+                    <span class="actor-id mono">{{ task.actor_id }}</span>
+                    <span class="actor-agent mono">{{ task.agent_id }}</span>
+                  </td>
+                  <td class="time-cell col-secondary">
+                    <span class="time-relative">{{ relativeTime(task.created_at) }}</span>
+                    <span class="time-absolute mono">{{ formatDateTime(task.created_at) }}</span>
+                  </td>
+                  <td class="cell-actions">
+                    <RouterLink :to="`/tasks/${task.id}`" class="btn btn-ghost btn-xs" @click.stop>
+                      详情 <ArrowRight :size="11" />
+                    </RouterLink>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="task-preview">
+          <section class="card command-panel">
+            <div class="panel-header">
+              <h2 class="panel-title"><SquareTerminal :size="15" /> 命令</h2>
+              <div v-if="selectedTask" class="command-head-actions">
+                <CopyButton :text="selectedTask.command" label="复制命令" />
+                <RouterLink :to="`/tasks/${selectedTask.id}`" class="btn btn-ghost btn-xs">
+                  详情
+                </RouterLink>
+              </div>
+            </div>
+            <template v-if="selectedTask">
+              <pre class="command-text">{{ selectedTask.command }}</pre>
+              <div class="command-meta">
+                <span class="meta-host">{{ hostName(selectedTask.host_id) }}</span>
+                <span class="meta-sep" aria-hidden="true">·</span>
+                <span class="meta-terminal mono">{{ terminalName(selectedTask.terminal_id) }}</span>
+                <span class="meta-sep" aria-hidden="true">·</span>
+                <span class="meta-exit">
+                  退出码
                   <span
                     class="exit-code mono"
                     :class="{
-                      ok: task.exit_code === 0,
-                      bad: typeof task.exit_code === 'number' && task.exit_code !== 0,
+                      ok: selectedTask.exit_code === 0,
+                      bad:
+                        typeof selectedTask.exit_code === 'number' && selectedTask.exit_code !== 0,
                     }"
                   >
-                    {{ task.exit_code === null || task.exit_code === undefined ? '—' : task.exit_code }}
+                    {{
+                      selectedTask.exit_code === null || selectedTask.exit_code === undefined
+                        ? '—'
+                        : selectedTask.exit_code
+                    }}
                   </span>
-                </td>
-                <td class="actor-cell">
-                  <span class="mono tiny">{{ task.actor_id }}</span>
-                  <span class="mono tiny dim">{{ task.agent_id }}</span>
-                </td>
-                <td class="time-cell">
-                  <span>{{ relativeTime(task.created_at) }}</span>
-                  <span class="tiny dim">{{ formatDateTime(task.created_at) }}</span>
-                </td>
-                <td class="cell-actions">
-                  <RouterLink :to="`/tasks/${task.id}`" class="btn btn-ghost btn-xs">
-                    详情 <ArrowRight :size="11" />
-                  </RouterLink>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+                </span>
+                <template v-if="selectedTask.purpose">
+                  <span class="meta-sep" aria-hidden="true">·</span>
+                  <span class="meta-purpose">目的：{{ selectedTask.purpose }}</span>
+                </template>
+              </div>
+            </template>
+            <p v-else class="command-empty">在任务列表中选择一条任务，这里会显示完整命令。</p>
+          </section>
+
+          <OutputViewer
+            :task-id="selectedTask?.id ?? null"
+            :active="isTaskActive(selectedTask?.status)"
+            fill
+            empty-hint="选择任务后在此查看执行输出。"
+          />
         </div>
       </div>
     </template>
@@ -381,6 +466,37 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.tasks-view {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: calc(100dvh - var(--topbar-h) - 38px);
+  min-height: 520px;
+}
+
+.toolbar {
+  min-height: 40px;
+}
+
+.tasks-view > .toolbar,
+.tasks-view > .filter-bar {
+  margin-bottom: 0;
+}
+
+.filter-bar .field {
+  flex: 0 1 150px;
+  min-width: 120px;
+}
+.filter-bar .field.filter-grow {
+  flex: 1 1 200px;
+  min-width: 150px;
+}
+.filter-bar .select,
+.filter-bar .input {
+  width: 100%;
+  min-width: 0;
+}
+
 .search-inline {
   position: relative;
 }
@@ -389,7 +505,7 @@ onMounted(async () => {
   left: 9px;
   top: 50%;
   transform: translateY(-50%);
-  color: var(--faint);
+  color: var(--text-3);
   pointer-events: none;
 }
 .search-inline .input {
@@ -399,56 +515,268 @@ onMounted(async () => {
   margin-bottom: 1px;
 }
 
+.tasks-fill {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tasks-empty {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.tasks-empty :deep(.empty-state) {
+  flex: 1;
+}
+
+.tasks-split {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.table-card {
+  flex: 3 1 0;
+  min-height: 150px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.table-card .table-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.tasks-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-1);
+  box-shadow: inset 0 -1px 0 var(--line-1);
+}
+.tasks-table td {
+  padding: 3px 10px;
+}
+
+.task-row {
+  cursor: pointer;
+}
+.task-row.selected {
+  background: var(--accent-soft);
+}
+.task-row.selected .command-link {
+  color: var(--accent);
+}
+
 .command-cell {
   max-width: 360px;
-  min-width: 200px;
+  min-width: 170px;
 }
 .command-link {
   display: block;
-  font-size: 11.5px;
-  color: var(--text);
+  width: 100%;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--text-1);
+  text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: pointer;
 }
 .command-link:hover {
   color: var(--accent);
 }
 .purpose-line {
   display: block;
-  margin-top: 3px;
-  font-size: 10px;
-  color: var(--faint);
+  margin-top: 1px;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--text-3);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.task-preview {
+  flex: 2 1 0;
+  min-height: 170px;
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 10px;
+}
+.task-preview > * {
+  min-width: 0;
+  min-height: 0;
+}
+
+.command-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.command-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.command-text {
+  flex: 1;
+  min-height: 0;
+  margin: 10px 12px 0;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-1);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}
+.command-meta {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 8px;
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--line-1);
+  font-size: 10.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.meta-sep {
+  flex: none;
+  color: var(--line-3);
+}
+.meta-host {
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.meta-terminal {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.meta-exit {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.command-meta .exit-code {
+  font-size: 11px;
+}
+.meta-purpose {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.command-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 12px;
+  font-size: 11.5px;
+  color: var(--text-3);
+  text-align: center;
+}
+
 .target-cell span {
   display: block;
-  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.target-cell .tiny {
+.target-host {
+  font-size: 12px;
+  color: var(--text-2);
+}
+.target-terminal {
   margin-top: 2px;
+  font-size: 10px;
+  color: var(--text-3);
 }
 .exit-code {
   font-size: 12px;
-  color: var(--muted);
+  color: var(--text-3);
 }
 .exit-code.ok {
-  color: var(--ok);
+  color: var(--success);
 }
 .exit-code.bad {
   color: var(--danger);
 }
 .actor-cell span {
   display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.actor-id {
+  font-size: 10.5px;
+  color: var(--text-2);
+}
+.actor-agent {
+  margin-top: 2px;
   font-size: 10px;
+  color: var(--text-3);
 }
 .time-cell span {
   display: block;
-  font-size: 11px;
+  white-space: nowrap;
 }
-.time-cell .tiny {
+.time-relative {
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+.time-absolute {
   margin-top: 2px;
+  font-size: 10px;
+  color: var(--text-3);
 }
+
+@media (max-width: 900px) {
+  .tasks-view {
+    height: auto;
+    min-height: 0;
+  }
+  .tasks-split {
+    flex: none;
+  }
+  .table-card {
+    flex: none;
+    max-height: 55vh;
+  }
+  .task-preview {
+    flex: none;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .command-panel {
+    max-height: 200px;
+  }
+  .task-preview :deep(.output-viewer.is-fill) {
+    height: auto;
+    min-height: 320px;
+    max-height: 60vh;
+  }
+}
+
 </style>

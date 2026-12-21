@@ -16,7 +16,7 @@ defineEmits<{ retry: [] }>()
 
 <template>
   <div class="error-note" role="alert">
-    <AlertTriangle :size="17" class="error-icon" />
+    <AlertTriangle :size="16" :stroke-width="1.7" class="error-icon" />
     <div class="error-body">
       <p class="error-message">{{ message }}</p>
       <p v-if="detail" class="error-detail">{{ detail }}</p>
@@ -32,34 +32,42 @@ defineEmits<{ retry: [] }>()
 .error-note {
   display: flex;
   align-items: flex-start;
-  gap: 11px;
-  padding: 12px 14px;
-  border-radius: 10px;
-  border: 1px solid rgba(251, 113, 133, 0.28);
-  background: rgba(251, 113, 133, 0.07);
-  color: #fecdd3;
-  font-size: 12.5px;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-12);
+  border: 1px solid var(--danger-line);
+  background: var(--danger-soft);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.55;
 }
+
 .error-icon {
   flex-shrink: 0;
-  margin-top: 1px;
+  margin-top: 2px;
   color: var(--danger);
 }
+
 .error-body {
-  min-width: 0;
   flex: 1;
+  min-width: 0;
 }
+
 .error-message {
   margin: 0;
+  color: var(--text-1);
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
+
 .error-detail {
-  margin: 4px 0 0;
-  color: rgba(254, 205, 211, 0.7);
+  margin: 3px 0 0;
   font-size: 11.5px;
   line-height: 1.5;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
 }
+
 .error-retry {
   flex-shrink: 0;
 }

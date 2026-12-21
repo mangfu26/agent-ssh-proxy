@@ -16,7 +16,6 @@ import {
   StickyNote,
   Trash2,
 } from 'lucide-vue-next'
-import PageHeader from '../components/PageHeader.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorNote from '../components/ErrorNote.vue'
 import LoadingBlock from '../components/LoadingBlock.vue'
@@ -362,35 +361,34 @@ onMounted(async () => {
 
 <template>
   <div class="hosts-view">
-    <PageHeader
-      eyebrow="Inventory"
-      title="主机"
-      description="维护 SSH 目标与连接身份。指纹只在测试连接时由您确认，界面无法手动编辑。"
-    >
-      <template #actions>
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="refreshing" @click="loadAll(true)">
+    <div class="toolbar hosts-toolbar">
+      <div class="toolbar-group hosts-toolbar-left">
+        <div class="search-box input-pill-wrap">
+          <Search :size="14" class="input-pill-icon" />
+          <input
+            v-model="search"
+            class="input input-pill search-input"
+            placeholder="搜索名称、地址或备注…"
+            aria-label="搜索主机"
+          />
+        </div>
+        <span class="pill muted">{{ hosts.length }} 台主机</span>
+        <span class="pill muted">{{ profiles.length }} 个连接身份</span>
+      </div>
+      <div class="toolbar-group">
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm"
+          aria-label="刷新"
+          :disabled="refreshing"
+          @click="loadAll(true)"
+        >
           <RefreshCw :size="13" :class="{ spin: refreshing }" />
           刷新
         </button>
         <button type="button" class="btn btn-primary btn-sm" @click="openCreateHost">
           <Plus :size="14" /> 添加主机
         </button>
-      </template>
-    </PageHeader>
-
-    <div class="toolbar">
-      <div class="toolbar-group search-box">
-        <Search :size="14" class="search-icon" />
-        <input
-          v-model="search"
-          class="input search-input"
-          placeholder="搜索名称、地址或备注…"
-          aria-label="搜索主机"
-        />
-      </div>
-      <div class="toolbar-group">
-        <span class="badge">{{ hosts.length }} 台主机</span>
-        <span class="badge">{{ profiles.length }} 个连接身份</span>
       </div>
     </div>
 
@@ -411,7 +409,7 @@ onMounted(async () => {
       >
         <template #icon><Server :size="22" /></template>
         <template #action>
-          <button type="button" class="btn btn-primary" @click="openCreateHost">
+          <button type="button" class="btn" @click="openCreateHost">
             <Plus :size="14" /> 添加第一台主机
           </button>
           <RouterLink to="/credentials" class="btn btn-ghost">先创建凭据</RouterLink>
@@ -432,15 +430,15 @@ onMounted(async () => {
       <div v-else class="host-list">
         <article v-for="host in filteredHosts" :key="host.id" class="host-card card">
           <header class="host-head">
-            <div class="host-icon"><Server :size="18" /></div>
+            <div class="host-icon"><Server :size="17" :stroke-width="1.7" /></div>
             <div class="host-title">
               <h2>{{ host.name }}</h2>
               <span class="host-addr mono">{{ host.address }}:{{ host.port }}</span>
             </div>
             <div class="host-tags">
-              <span class="badge accent">{{ profilesFor(host.id).length }} 个身份</span>
-              <span v-if="host.host_key" class="badge"><ShieldCheck :size="10" /> 指纹已记录</span>
-              <span v-else class="badge warn"><Fingerprint :size="10" /> 指纹未验证</span>
+              <span class="pill accent">{{ profilesFor(host.id).length }} 个身份</span>
+              <span v-if="host.host_key" class="pill ok"><ShieldCheck :size="10" /> 指纹已记录</span>
+              <span v-else class="pill muted"><Fingerprint :size="10" /> 指纹未验证</span>
             </div>
             <div class="host-actions">
               <button type="button" class="btn btn-ghost btn-sm" @click="openEditHost(host)">
@@ -448,7 +446,7 @@ onMounted(async () => {
               </button>
               <button
                 type="button"
-                class="btn btn-ghost btn-sm danger-text"
+                class="btn btn-danger btn-sm"
                 :disabled="deletingHost === host.id"
                 @click="removeHost(host)"
               >
@@ -478,7 +476,7 @@ onMounted(async () => {
           <section class="profiles-section">
             <div class="profiles-head">
               <h3><KeyRound :size="14" /> 连接身份</h3>
-              <button type="button" class="btn btn-ghost btn-xs" @click="openCreateProfile(host)">
+              <button type="button" class="btn btn-ghost btn-sm" @click="openCreateProfile(host)">
                 <Plus :size="12" /> 添加身份
               </button>
             </div>
@@ -486,7 +484,7 @@ onMounted(async () => {
             <div v-if="profilesFor(host.id).length === 0" class="profiles-empty">
               <p>该主机还没有连接身份。添加用户名与凭据后，即可测试连接并创建终端。</p>
               <div class="profiles-empty-actions">
-                <button type="button" class="btn btn-sm btn-primary" @click="openCreateProfile(host)">
+                <button type="button" class="btn btn-sm" @click="openCreateProfile(host)">
                   <Plus :size="12" /> 添加连接身份
                 </button>
                 <RouterLink v-if="credentials.length === 0" to="/credentials?new=1" class="btn btn-sm btn-ghost">
@@ -500,10 +498,10 @@ onMounted(async () => {
                 <thead>
                   <tr>
                     <th>身份</th>
-                    <th>用户名</th>
+                    <th class="col-tertiary">用户名</th>
                     <th>凭据</th>
-                    <th>初始化</th>
-                    <th>创建时间</th>
+                    <th class="col-tertiary">初始化</th>
+                    <th class="col-secondary">创建时间</th>
                     <th class="cell-actions">操作</th>
                   </tr>
                 </thead>
@@ -513,20 +511,20 @@ onMounted(async () => {
                       <span class="profile-name">{{ profile.name }}</span>
                       <span class="profile-id mono">{{ shortId(profile.id) }}</span>
                     </td>
-                    <td class="mono">{{ profile.username }}</td>
+                    <td class="mono col-tertiary">{{ profile.username }}</td>
                     <td>
                       <span class="cred-cell">{{ credentialName(profile.credential_id) }}</span>
                       <span class="cred-type">{{ credentialType(profile.credential_id) }}</span>
                     </td>
-                    <td>
-                      <span v-if="profile.init_script" class="badge accent" title="已配置初始化脚本">已配置</span>
+                    <td class="col-tertiary">
+                      <span v-if="profile.init_script" class="pill accent" title="已配置初始化脚本">已配置</span>
                       <span v-else class="dim">—</span>
                     </td>
-                    <td class="dim tiny nowrap">{{ formatDateTime(profile.created_at) }}</td>
+                    <td class="dim tiny nowrap col-secondary">{{ formatDateTime(profile.created_at) }}</td>
                     <td class="cell-actions">
                       <button
                         type="button"
-                        class="btn btn-ghost btn-xs"
+                        class="btn btn-ghost btn-sm"
                         :disabled="isTesting(profile.id) || isOpening(profile.id)"
                         title="测试连接并核对主机指纹"
                         @click="testProfile(profile)"
@@ -537,7 +535,7 @@ onMounted(async () => {
                       </button>
                       <button
                         type="button"
-                        class="btn btn-primary btn-xs"
+                        class="btn btn-sm"
                         :disabled="isOpening(profile.id) || isTesting(profile.id)"
                         title="测试连接后创建终端"
                         @click="openTerminal(profile)"
@@ -546,10 +544,10 @@ onMounted(async () => {
                         <SquareTerminal v-else :size="11" />
                         终端
                       </button>
-                      <button type="button" class="btn btn-ghost btn-xs" @click="openEditProfile(profile)">
+                      <button type="button" class="btn btn-ghost btn-sm" @click="openEditProfile(profile)">
                         <Pencil :size="11" /> 编辑
                       </button>
-                      <button type="button" class="btn btn-ghost btn-xs danger-text" @click="removeProfile(profile)">
+                      <button type="button" class="btn btn-danger btn-sm" @click="removeProfile(profile)">
                         <Trash2 :size="11" /> 删除
                       </button>
                     </td>
@@ -585,79 +583,91 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.hosts-view {
+  min-width: 0;
+}
+
+.hosts-toolbar {
+  min-height: 40px;
+  margin-bottom: 10px;
+}
+
+.hosts-toolbar-left {
+  flex: 1 1 auto;
+}
+
 .search-box {
   position: relative;
-  flex: 1;
-  max-width: 360px;
-  min-width: 200px;
+  flex: 1 1 220px;
+  max-width: 320px;
+  min-width: 180px;
 }
-.search-icon {
-  position: absolute;
-  left: 10px;
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--faint);
-  pointer-events: none;
-}
+
 .search-input {
-  padding-left: 31px;
   height: 32px;
   min-height: 32px;
   font-size: 12px;
 }
 
 .profiles-error {
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 
 .host-list {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .host-card {
+  min-width: 0;
   overflow: hidden;
 }
 
 .host-head {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 15px 17px 13px;
+  gap: 8px 12px;
+  padding: 12px 14px 10px;
   flex-wrap: wrap;
 }
 
 .host-icon {
-  width: 35px;
-  height: 35px;
-  flex-shrink: 0;
-  border-radius: 9px;
+  width: 34px;
+  height: 34px;
+  flex: none;
   display: grid;
   place-items: center;
+  border-radius: var(--radius-12);
   color: var(--accent);
-  background: rgba(34, 211, 238, 0.07);
-  border: 1px solid rgba(34, 211, 238, 0.15);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
 }
 
 .host-title {
   min-width: 0;
 }
+
 .host-title h2 {
   margin: 0;
   font-size: 14.5px;
-  font-weight: 650;
+  font-weight: 700;
   letter-spacing: -0.01em;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
 }
+
 .host-addr {
   display: block;
   margin-top: 2px;
-  font-size: 11px;
-  color: var(--muted);
+  font-size: 11.5px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
 }
 
 .host-tags {
   display: flex;
+  align-items: center;
   gap: 6px;
   flex-wrap: wrap;
   margin-left: 4px;
@@ -665,152 +675,164 @@ onMounted(async () => {
 
 .host-actions {
   display: flex;
-  gap: 5px;
-  margin-left: auto;
+  align-items: center;
+  gap: 4px;
   flex-wrap: wrap;
-}
-
-.danger-text {
-  color: #fda4af;
-}
-.danger-text:hover:not(:disabled) {
-  color: #ffe4e6;
-  background: rgba(251, 113, 133, 0.09);
+  margin-left: auto;
 }
 
 .host-meta {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 0 17px 13px 64px;
+  padding: 0 14px 12px 60px;
 }
+
 .fingerprint-line,
 .notes-line {
   display: flex;
   align-items: center;
   gap: 7px;
   min-width: 0;
-  font-size: 11px;
-  color: var(--muted);
+  font-size: 11.5px;
+  color: var(--text-2);
 }
+
 .fingerprint-line svg,
 .notes-line svg {
-  color: var(--faint);
-  flex-shrink: 0;
+  flex: none;
+  color: var(--text-3);
 }
+
 .meta-label {
-  flex-shrink: 0;
-  color: var(--faint);
-  font-size: 10.5px;
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-3);
 }
+
 .fingerprint-value {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--muted);
+  min-width: 0;
+  max-width: 560px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 560px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-2);
 }
+
 .notes-line span {
+  min-width: 0;
   overflow-wrap: anywhere;
 }
+
 .created-line {
-  font-size: 10px;
-  color: var(--faint);
   padding-left: 20px;
+  font-size: 11.5px;
+  color: var(--text-3);
 }
 
 .profiles-section {
-  border-top: 1px solid var(--line);
-  background: rgba(7, 12, 17, 0.25);
+  border-top: 1px solid var(--line-1);
 }
+
 .profiles-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 9px 17px;
+  padding: 8px 14px;
+  flex-wrap: wrap;
 }
+
 .profiles-head h3 {
   display: flex;
   align-items: center;
   gap: 6px;
   margin: 0;
   font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.07em;
+  font-weight: 600;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--text-3);
 }
+
 .profiles-head h3 svg {
-  color: var(--accent);
+  color: var(--text-2);
 }
 
 .profiles-empty {
-  padding: 4px 17px 16px 64px;
+  padding: 4px 14px 14px 60px;
 }
+
 .profiles-empty p {
   margin: 0 0 9px;
   font-size: 11.5px;
-  color: var(--faint);
+  line-height: 1.55;
+  color: var(--text-2);
 }
+
 .profiles-empty-actions {
   display: flex;
-  gap: 7px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
-.profiles-table th {
-  background: transparent;
-  font-size: 9.5px;
+.profiles-table td {
   padding-top: 7px;
   padding-bottom: 7px;
-}
-.profiles-table td {
-  padding-top: 9px;
-  padding-bottom: 9px;
   font-size: 11.5px;
 }
+
+.profiles-table .cell-actions .btn + .btn {
+  margin-left: 2px;
+}
+
 .profile-name {
   display: block;
-  font-weight: 600;
   font-size: 12px;
+  font-weight: 600;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
 }
+
 .profile-id {
   display: block;
-  font-size: 9.5px;
-  color: var(--faint);
   margin-top: 1px;
+  font-size: 10px;
+  color: var(--text-3);
 }
+
 .cred-cell {
   display: block;
+  color: var(--text-2);
 }
+
 .cred-type {
   display: block;
-  font-size: 10px;
-  color: var(--faint);
   margin-top: 1px;
+  font-size: 10px;
+  color: var(--text-3);
 }
 
 @media (max-width: 760px) {
   .host-meta {
-    padding-left: 17px;
+    padding-left: 14px;
   }
   .profiles-empty {
-    padding-left: 17px;
+    padding-left: 14px;
   }
   .host-title {
-    flex: 1;
-  }
-  .host-actions {
-    width: 100%;
-    margin-left: 0;
+    flex: 1 1 140px;
   }
   .host-tags {
     order: 4;
     width: 100%;
-    margin-left: 47px;
+    margin-left: 0;
+  }
+  .host-actions {
+    margin-left: auto;
   }
 }
 </style>

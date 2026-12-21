@@ -17,10 +17,11 @@ internal/store/          SQLite 表结构、查询、幂等与重启恢复、审
 internal/web/            go:embed 的前端构建产物访问层
 web/                     Vue 3 + TypeScript + Vite 管理台源码
   src/api/               HTTP 客户端、端点封装、类型、SSE 实时事件流客户端
-  src/lib/               登录态、SSE 订阅组合式函数、健康监测、格式化与状态映射
+  src/lib/               登录态、SSE 订阅组合式函数、健康监测、主题与动效偏好、格式化与状态映射
   src/views/             概览、主机、凭据、终端、任务、审计、设置页面
-  src/components/        对话框、表格、输出查看等组件
-scripts/                 构建脚本与四个冒烟/检查脚本
+  src/components/        外壳（顶栏、侧栏、模态、Toast）与对话框、输出查看等组件
+  src/styles/            base.css：Calm UI 设计令牌与全局原语
+scripts/                 构建脚本与两个冒烟脚本（smoke.mjs、ssh-smoke.mjs）
 tests/ssh/               真实 SSH 端到端测试用 OpenSSH 容器 fixture
 docs/                    本套设计与契约文档
 .github/workflows/       三平台检查（前端构建、测试、vet）与 tag 驱动的 Release 发版流水线
@@ -108,32 +109,6 @@ node .\scripts\smoke.mjs
 
 脚本使用 Node 原生 `fetch`，检查静态首页、健康检查、令牌、跨源拒绝、`GET /api/events` 的鉴权与事件流（无令牌/错误令牌返回 JSON 401、事件流响应头、REST 变更触发 `credential.created`/`host.created` 且不回显秘密、`Last-Event-ID` 补发、非法或陈旧游标返回 `resync`）、设置与自启动状态（`GET /api/autostart` 只读检查，绝不修改注册）、配置 CRUD、引用约束、审计，以及真实 MCP `initialize`、工具清单和 `hosts_list` 调用；结束时关闭事件流、删除自己创建的 Profile、主机和凭据，但保留审计。
 
-### UI 冒烟
-
-`playwright-core` 是可选开发依赖，不进入产品运行依赖。默认使用已安装的 Microsoft Edge：
-
-```powershell
-$env:ASP_URL = 'http://127.0.0.1:18080'
-$env:ASP_TOKEN = '<测试服务令牌>'
-$env:PLAYWRIGHT_MODULE = '<playwright-core 的 index.mjs 绝对路径>'
-node .\scripts\ui-smoke.mjs
-```
-
-可选环境变量：`BROWSER_EXECUTABLE` 指定独立 Chromium；`UI_ARTIFACTS` 指定截图目录（默认 `dist/ui-check`）。
-
-### 输出组件竞态检查
-
-`scripts/race-check.mjs` 用 Playwright 路由 mock 与挂具内的 Vite SSE 中间件（`/api/events` 与 `/race-check/emit`）驱动真实的 `OutputViewer.vue`、`CredentialDialog.vue` 及 SSE 客户端，检查任务切换竞态、`task.output` 按字节游标追加与重复/重叠前缀裁剪、连续事件不触发多余 REST 补读、`task.output` 缺口触发 REST 补读、`task.updated` 终态触发在途请求后的最终补读、大输出超过单次分页预算后的自续读与 600K 保留窗口、下载锁定起始任务、私钥口令提交语义（15 项）。
-
-```powershell
-$env:PLAYWRIGHT_MODULE = '<playwright-core 的 index.mjs 绝对路径>'
-node .\scripts\race-check.mjs
-```
-
-输出请求等 `/api` 路由由 Playwright 路由 mock 应答，`/api/events` 由挂具 Vite 中间件提供可控事件流，**不需要后端服务**，也不需要先构建前端。挂具源码在 `scripts/race-check/`，由 `web/node_modules` 里现成的 Vite 与 `@vitejs/plugin-vue` 加载（仅开发期借用，不写入产品依赖，也不经过 `web/vite.config.ts`），脚本启动后自行起停挂具静态服务。
-
-可选环境变量：`RACE_CHECK_PORT` 指定挂具端口（默认 `5199`）；`BROWSER_EXECUTABLE` 指定独立 Chromium（默认使用已安装的 Edge）。缺少 `PLAYWRIGHT_MODULE` 或无法加载 `playwright-core` 时脚本给出明确报错并以非零码退出。
-
 ### 真实 SSH 端到端
 
 设施说明见 [tests/ssh/README.md](../tests/ssh/README.md)，脚本为 `scripts/ssh-smoke.mjs`，需要：
@@ -170,6 +145,18 @@ SSH_TEST_USER、SSH_TEST_PASSWORD、SSH_TEST_KEY_FILE
 - **构建产物命名**：二进制文件名固定为 `agent-ssh-proxy`（Windows 加 `.exe`），禁止平台/架构/版本号后缀；平台信息只放在 `dist/<平台>-<架构>/` 子目录名中。发版流水线有产物文件名校验步骤；唯一例外是 Release 附件 zip 命名为 `agent-ssh-proxy-<平台>-<架构>.zip`（见 [deployment.md](deployment.md) 的「发版流程」）。`build.ps1` / `build.sh` 的 `-Version` / `--version` 参数用 ldflags 注入版本号，默认使用 `core.Version`。`build.ps1` 含中文注释，必须保存为 **UTF-8 with BOM**：Windows PowerShell 5.1 对无 BOM 文件按 ANSI 解析，会破坏脚本解析。
 - **换行符**：由 `.gitattributes` 约束——`*.sh` 强制 LF（CRLF 会导致 bash 执行失败）；`internal/web/dist/**` 禁止换行转换，保留构建原始字节；其余文本提交时规范化为 LF。
 
+### 前端设计系统（Calm UI）
+
+- 视觉遵循 Calm UI：圆润胶囊几何、单一强调色、平面发丝线层次、紧凑密度、克制动效；不使用渐变、发光或玻璃拟态（仅模态遮罩保留背景模糊）。
+- 设计令牌与全局原语集中在 `web/src/styles/base.css`：暗色为默认，亮色由 `html[data-theme="light"]` 覆盖同一组语义令牌；组件内禁止硬编码颜色、圆角、时长与投影魔法值（令牌定义与功能性 spinner/skeleton 除外）。
+- `web/src/lib/theme.ts` 管理 `data-theme`（`dark` / `light`）与 `data-motion`（`full` / `reduced`），偏好持久化到 localStorage（`asp.theme`、`asp.motion`）；默认暗色，`prefers-reduced-motion: reduce` 时默认降低动效。`html[data-motion="reduced"]` 将过渡时长压到 1ms 并停用/减速循环动画。`web/index.html` 内联脚本在首帧前应用主题与动效，`meta[name="theme-color"]` 随主题更新。
+- 顶栏固定形态：连接状态胶囊（含版本）、安全状态胶囊（≤900px 收为带 `aria-label`/`title` 的盾牌图标）、暗/亮双项胶囊（`.segmented`）、动效 ghost 小胶囊。侧栏在 >900px 可折叠为 52px 图标栏（持久化 `asp.sidebar-collapsed`），621–900px 自动图标栏，≤620px 为抽屉式导航。
+- **页面不设页面级标题、副标题或 eyebrow**：页面顶部统一为紧凑单行工具条（筛选/计数/操作），当前页面名称只由顶栏面包屑显示；区块标题使用面板标题（`.panel-title`，15px/700）或 `.section-title`。新增页面必须遵循，不要重新引入页面头组件。
+- 任务页顶部为两行：独立工具条（左侧「进行中」计数胶囊，右侧刷新与新建终端）位于筛选工具栏之上。页面采用固定视口高度的工作区：上方任务列表约占 6/10 高度并在面板内滚动（表头吸顶），下方预览区占其余高度、按约 2:3 分为命令（左）与输出（右，复用 `OutputViewer` 的 `fill` 模式）；单击任务行切换预览，「详情」进入完整详情页；≤900px 改为页面自然滚动、列表限高、命令与输出上下堆叠。
+- 浮层约定：确认与表单弹窗统一使用 `AppModal`（`.modal-panel`，宽 ≤400px、圆角 18px、`size="sm"` 为 360px；正文内部滚动；底栏按钮右对齐，破坏性确认使用 `.btn-danger-solid`）；短暂结果用右下角 Toast（`--shadow-float`）；持续提示用 `.notice` 横幅（`info` / `warn` / `danger`）。投影只保留 `--shadow-float` 与 `--shadow-modal` 两档，页面内面板、表格、统计条一律无投影。
+- 滚动条统一为细胶囊滑块，按 `@supports selector(::-webkit-scrollbar)` 对双引擎分流实现，不隐藏。字体优先本地 Manrope / IBM Plex Mono 并回退系统字体，不引第三方 CDN、不新增前端依赖。
+- 界面结构与可访问性约定，改动 UI 时避免无故变更以下选择器、占位符与可访问名称：`nav-*` testid、`page-content`、`login-token`、`login-submit`、`.host-card` 内按钮顺序与可访问名、表单占位符（如“生产机 root 密码”“输入 SSH 登录密码”“留空保持不变”“例如：生产 Web 节点”“10.0.0.12 或 example.internal”“22”“例如：部署账号”“root”）；`.modal-panel` 关闭后从 DOM 移除、`.output-pre` / `.output-foot`（含 600K 文案）、`textarea.key-area`、`label.field` 含“私钥口令”文本且内部有 input。
+
 ## 代码改动 → 文档同步映射
 
 规则源是 [AGENTS.md](../AGENTS.md)。改动代码后按下表检查；表中未覆盖的改动，先补映射再改文档。
@@ -192,7 +179,7 @@ SSH_TEST_USER、SSH_TEST_PASSWORD、SSH_TEST_KEY_FILE
 | `CHANGELOG.md`：发版说明段落 | [deployment.md](deployment.md) |
 | `.gitattributes`、`.gitignore`：换行符与忽略规则 | [development.md](development.md) |
 | `.opencode/`、`opencode.json`：Agent 角色与模型配置 | [development.md](development.md) |
-| `scripts/smoke.mjs`、`ui-smoke.mjs`、`race-check.mjs`、`ssh-smoke.mjs`、`tests/ssh/`、`.github/workflows/` | [verification.md](verification.md)、[development.md](development.md) |
+| `scripts/smoke.mjs`、`ssh-smoke.mjs`、`tests/ssh/`、`.github/workflows/` | [verification.md](verification.md)、[development.md](development.md) |
 | 新增/调整文档文件或索引 | [AGENTS.md](../AGENTS.md)、[README.md](../README.md) |
 
 文档要求：中文优先；术语保留原文时就近加中文说明；只描述当前状态，禁止 ADR 或变更历史；文档之间用相对链接互链，避免重复内容。发现文档与代码冲突时按 AGENTS.md 的模板上报，不要静默修改任一方。

@@ -13,9 +13,9 @@ withDefaults(
 
 <template>
   <div class="empty-state" :class="{ compact }">
-    <div class="empty-icon">
+    <div class="empty-icon" aria-hidden="true">
       <slot name="icon">
-        <Inbox :size="22" :stroke-width="1.7" />
+        <Inbox :size="16" :stroke-width="1.7" />
       </slot>
     </div>
     <h3>{{ title }}</h3>
@@ -32,50 +32,52 @@ withDefaults(
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 4px;
+  padding: 18px 14px;
   text-align: center;
-  padding: 46px 24px;
-  border-radius: var(--radius);
-  border: 1px dashed var(--line-strong);
-  background: linear-gradient(180deg, rgba(17, 27, 37, 0.55), rgba(11, 17, 24, 0.25));
+  border-radius: var(--radius-12);
+  border: 1px dashed var(--line-2);
+  background: var(--bg);
 }
 
 .empty-state.compact {
-  padding: 26px 18px;
+  padding: 12px 10px;
   border-style: solid;
-  border-color: var(--line);
-  background: rgba(11, 17, 24, 0.35);
+  border-color: var(--line-1);
 }
 
 .empty-icon {
-  width: 46px;
-  height: 46px;
-  border-radius: 13px;
+  width: 34px;
+  height: 34px;
+  flex: none;
   display: grid;
   place-items: center;
-  color: var(--accent);
-  background: rgba(34, 211, 238, 0.08);
-  border: 1px solid rgba(34, 211, 238, 0.18);
-  margin-bottom: 14px;
+  margin-bottom: 4px;
+  border-radius: var(--radius-12);
+  border: 1px solid var(--line-2);
+  background: var(--surface-2);
+  color: var(--text-3);
 }
 
 h3 {
-  font-size: 14.5px;
-  font-weight: 600;
   margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-1);
 }
 
 p {
-  margin: 7px 0 0;
-  max-width: 52ch;
-  font-size: 12.5px;
-  color: var(--muted);
-  line-height: 1.65;
+  margin: 0;
+  max-width: 44ch;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-2);
 }
 
 .empty-action {
-  margin-top: 17px;
+  margin-top: 8px;
   display: flex;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
   justify-content: center;
 }

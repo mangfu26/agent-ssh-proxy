@@ -14,6 +14,28 @@ const route = useRoute()
 const router = useRouter()
 const sidebarOpen = ref(false)
 
+const SIDEBAR_COLLAPSED_KEY = 'asp.sidebar-collapsed'
+
+function readSidebarCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function writeSidebarCollapsed(value: boolean): void {
+  try {
+    window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, value ? '1' : '0')
+  } catch {
+    // 本地存储不可用时仅在当前会话生效
+  }
+}
+
+const sidebarCollapsed = ref(readSidebarCollapsed())
+
+watch(sidebarCollapsed, (value) => writeSidebarCollapsed(value))
+
 const showChrome = () => route.name !== 'connect'
 
 function onExpired() {
@@ -53,8 +75,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="showChrome()" class="app-shell">
-    <AppSidebar :open="sidebarOpen" @close="sidebarOpen = false" />
+  <div v-if="showChrome()" class="app-shell" :class="{ 'is-collapsed': sidebarCollapsed }">
+    <AppSidebar
+      :open="sidebarOpen"
+      :collapsed="sidebarCollapsed"
+      @close="sidebarOpen = false"
+      @toggle-collapse="sidebarCollapsed = !sidebarCollapsed"
+    />
     <div class="app-main">
       <AppTopbar @toggle-menu="sidebarOpen = !sidebarOpen" />
       <main class="app-content" data-testid="page-content">
@@ -70,3 +97,39 @@ onBeforeUnmount(() => {
   <ToastHost />
   <DialogHost />
 </template>
+
+<style scoped>
+.app-shell {
+  display: grid;
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  grid-template-areas: "sidebar main";
+  min-height: 100dvh;
+}
+
+.app-shell.is-collapsed {
+  grid-template-columns: var(--sidebar-w-collapsed) minmax(0, 1fr);
+}
+
+.app-main {
+  grid-area: main;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 100dvh;
+}
+
+@media (max-width: 900px) and (min-width: 621px) {
+  .app-shell,
+  .app-shell.is-collapsed {
+    grid-template-columns: var(--sidebar-w-collapsed) minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 620px) {
+  .app-shell,
+  .app-shell.is-collapsed {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "main";
+  }
+}
+</style>

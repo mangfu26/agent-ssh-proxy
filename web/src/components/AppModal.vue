@@ -87,12 +87,12 @@ onBeforeUnmount(() => {
           tabindex="-1"
         >
           <header class="modal-header">
-            <div>
+            <div class="modal-heading">
               <h2>{{ title }}</h2>
               <p v-if="subtitle">{{ subtitle }}</p>
             </div>
-            <button type="button" class="icon-btn" aria-label="关闭" @click="close">
-              <X :size="17" />
+            <button type="button" class="icon-btn icon-btn-sm modal-close" aria-label="关闭" @click="close">
+              <X :size="15" :stroke-width="1.6" />
             </button>
           </header>
           <div class="modal-body">
@@ -115,104 +115,138 @@ onBeforeUnmount(() => {
   display: grid;
   place-items: center;
   padding: 20px;
-  background: rgba(3, 7, 11, 0.72);
-  backdrop-filter: blur(6px);
+  background: var(--scrim);
+  backdrop-filter: blur(3px);
   overflow-y: auto;
 }
 
 .modal-panel {
   width: 100%;
-  background: linear-gradient(180deg, #0f1822, #0b121a);
-  border: 1px solid var(--line-strong);
-  border-radius: 16px;
-  box-shadow: 0 32px 80px -24px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(34, 211, 238, 0.04);
-  outline: none;
-  max-height: calc(100vh - 40px);
+  max-width: 400px;
+  max-height: calc(100dvh - 40px);
   display: flex;
   flex-direction: column;
+  background: var(--dialog-bg);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-18);
+  box-shadow: var(--shadow-modal);
+  outline: none;
+  overflow: hidden;
 }
 
 .modal-panel.size-sm {
-  max-width: 430px;
+  max-width: 360px;
 }
-.modal-panel.size-md {
-  max-width: 600px;
-}
+
+.modal-panel.size-md,
 .modal-panel.size-lg {
-  max-width: 850px;
+  max-width: 400px;
 }
 
 .modal-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 14px;
-  padding: 20px 22px 16px;
-  border-bottom: 1px solid var(--line);
+  gap: 10px;
+  padding: 14px 14px 8px 16px;
+}
+
+.modal-heading {
+  min-width: 0;
 }
 
 .modal-header h2 {
   margin: 0;
-  font-size: 16px;
-  font-weight: 650;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.35;
   letter-spacing: -0.01em;
+  color: var(--text-1);
 }
 
 .modal-header p {
-  margin: 6px 0 0;
-  font-size: 12.5px;
-  color: var(--muted);
-  line-height: 1.5;
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-2);
+}
+
+.modal-close {
+  color: var(--text-3);
+}
+
+.modal-close:hover:not(:disabled) {
+  color: var(--text-1);
 }
 
 .modal-body {
-  padding: 20px 22px;
+  padding: 4px 16px 14px;
   overflow-y: auto;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-2);
 }
 
 .modal-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 9px;
-  padding: 15px 22px;
-  border-top: 1px solid var(--line);
-  background: rgba(8, 13, 19, 0.35);
-  border-radius: 0 0 16px 16px;
+  align-items: center;
+  gap: 8px;
   flex-wrap: wrap;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line-1);
+  background: var(--surface-1);
+  border-radius: 0 0 var(--radius-18) var(--radius-18);
 }
 
-.modal-enter-active,
+.modal-enter-active {
+  transition: opacity var(--dur-3) var(--ease);
+}
+
 .modal-leave-active {
-  transition: opacity 0.16s ease;
+  transition: opacity var(--dur-2) var(--ease);
 }
-.modal-enter-active .modal-panel,
-.modal-leave-active .modal-panel {
-  transition: transform 0.18s cubic-bezier(0.2, 0.9, 0.3, 1), opacity 0.18s ease;
-}
+
 .modal-enter-from,
 .modal-leave-to {
   opacity: 0;
 }
+
+.modal-enter-active .modal-panel {
+  transition:
+    opacity var(--dur-3) var(--ease),
+    transform var(--dur-3) var(--ease);
+}
+
+.modal-leave-active .modal-panel {
+  transition:
+    opacity var(--dur-2) var(--ease),
+    transform var(--dur-2) var(--ease);
+}
+
 .modal-enter-from .modal-panel,
 .modal-leave-to .modal-panel {
-  transform: translateY(8px) scale(0.985);
   opacity: 0;
+  transform: translateY(8px) scale(0.98);
 }
 
 @media (max-width: 560px) {
   .modal-backdrop {
     padding: 12px;
-    align-items: flex-end;
+    align-items: end;
+    justify-items: center;
   }
   .modal-panel {
-    max-height: calc(100vh - 24px);
-    border-radius: 16px;
+    max-height: calc(100dvh - 24px);
   }
-  .modal-header,
-  .modal-body,
+  .modal-header {
+    padding: 12px 12px 8px 14px;
+  }
+  .modal-body {
+    padding: 4px 14px 12px;
+  }
   .modal-footer {
-    padding-left: 17px;
-    padding-right: 17px;
+    padding: 10px 12px;
   }
 }
 </style>

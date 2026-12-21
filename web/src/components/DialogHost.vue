@@ -39,7 +39,7 @@ function accept() {
 
     <template v-else-if="trustState">
       <div class="trust-target">
-        <ShieldAlert :size="20" :class="trustState.changed ? 'icon-danger' : 'icon-warn'" />
+        <ShieldAlert :size="17" :stroke-width="1.7" :class="trustState.changed ? 'icon-danger' : 'icon-warn'" />
         <div>
           <p class="trust-address">{{ trustState.address }}</p>
           <p class="trust-profile">连接身份：{{ trustState.profileName }}</p>
@@ -63,7 +63,7 @@ function accept() {
       </div>
 
       <div class="trust-warning">
-        <ShieldCheck :size="16" />
+        <ShieldCheck :size="15" :stroke-width="1.7" />
         <p v-if="trustState.changed">
           指纹变化可能意味着主机重装，也可能是中间人攻击。确认无误后再更新信任，控制台不会自动信任。
         </p>
@@ -80,7 +80,7 @@ function accept() {
       <button
         type="button"
         class="btn"
-        :class="confirmState?.danger ? 'btn-danger' : 'btn-primary'"
+        :class="confirmState?.danger ? 'btn-danger-solid' : 'btn-primary'"
         @click="accept"
       >
         {{ confirmState?.confirmText ?? (trustState?.changed ? '确认更新指纹' : '确认并信任') }}
@@ -92,101 +92,122 @@ function accept() {
 <style scoped>
 .confirm-message {
   margin: 0;
-  font-size: 13.5px;
-  line-height: 1.7;
-  color: var(--text);
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text-1);
 }
+
 .confirm-detail {
   margin: 10px 0 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-12);
+  border: 1px solid var(--line-1);
+  background: var(--surface-2);
   font-size: 12px;
-  line-height: 1.65;
-  color: var(--muted);
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: rgba(139, 161, 182, 0.06);
-  border: 1px solid var(--line);
+  line-height: 1.6;
+  color: var(--text-2);
 }
 
 .trust-target {
   display: flex;
-  gap: 11px;
   align-items: flex-start;
-  padding: 12px 13px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: rgba(251, 191, 36, 0.05);
-  margin-bottom: 14px;
+  gap: 9px;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-12);
+  border: 1px solid var(--line-1);
+  background: var(--surface-2);
 }
+
 .icon-danger {
+  flex-shrink: 0;
+  margin-top: 1px;
   color: var(--danger);
-  flex-shrink: 0;
 }
+
 .icon-warn {
-  color: var(--warn);
   flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--accent);
 }
+
 .trust-address {
   margin: 0;
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
-  color: var(--text);
+  color: var(--text-1);
   overflow-wrap: anywhere;
 }
+
 .trust-profile {
   margin: 4px 0 0;
   font-size: 11.5px;
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .fingerprint-block {
-  margin-bottom: 10px;
-  padding: 11px 12px;
-  border-radius: 9px;
-  background: rgba(34, 211, 238, 0.05);
-  border: 1px solid rgba(34, 211, 238, 0.16);
+  margin-bottom: 8px;
+  padding: 9px 11px;
+  border-radius: var(--radius-12);
+  border: 1px solid var(--line-1);
+  background: var(--surface-2);
 }
+
 .fingerprint-block.old {
-  background: rgba(139, 161, 182, 0.05);
-  border-color: var(--line);
+  border-color: var(--line-1);
+  background: var(--surface-2);
 }
+
 .fingerprint-label {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
   font-size: 10.5px;
+  font-weight: 600;
   letter-spacing: 0.06em;
-  color: var(--muted);
-  margin-bottom: 7px;
+  text-transform: uppercase;
+  color: var(--text-3);
 }
+
 .fingerprint-block code {
   display: block;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.6;
-  color: var(--accent);
+  color: var(--text-1);
   overflow-wrap: anywhere;
   user-select: all;
 }
+
 .fingerprint-block.old code {
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .trust-warning {
   display: flex;
-  gap: 9px;
   align-items: flex-start;
-  margin-top: 14px;
-  color: var(--warn);
+  gap: 8px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-12);
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--text-2);
 }
+
 .trust-warning svg {
   flex-shrink: 0;
-  margin-top: 1px;
+  margin-top: 2px;
+  color: var(--accent);
 }
+
 .trust-warning p {
   margin: 0;
   font-size: 11.5px;
-  line-height: 1.65;
-  color: rgba(252, 211, 77, 0.85);
+  line-height: 1.6;
+  color: var(--text-2);
 }
 </style>

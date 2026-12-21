@@ -16,13 +16,15 @@ const icons = {
     <div class="toast-stack" aria-live="polite">
       <TransitionGroup name="toast">
         <div v-for="item in toasts" :key="item.id" class="toast" :class="`toast-${item.kind}`">
-          <component :is="icons[item.kind]" :size="17" class="toast-icon" />
+          <span class="toast-icon-wrap" aria-hidden="true">
+            <component :is="icons[item.kind]" :size="12" :stroke-width="1.8" class="toast-icon" />
+          </span>
           <div class="toast-body">
             <p class="toast-title">{{ item.title }}</p>
             <p v-if="item.message" class="toast-message">{{ item.message }}</p>
           </div>
           <button type="button" class="toast-close" aria-label="关闭通知" @click="dismissToast(item.id)">
-            <X :size="13" />
+            <X :size="12" :stroke-width="1.8" />
           </button>
         </div>
       </TransitionGroup>
@@ -33,87 +35,138 @@ const icons = {
 <style scoped>
 .toast-stack {
   position: fixed;
-  top: 16px;
   right: 16px;
+  bottom: 16px;
   z-index: 120;
   display: flex;
   flex-direction: column;
-  gap: 9px;
-  width: min(380px, calc(100vw - 32px));
+  align-items: flex-end;
+  gap: 6px;
+  width: min(360px, calc(100vw - 32px));
   pointer-events: none;
 }
 
 .toast {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 12px 12px 12px 13px;
-  border-radius: 11px;
-  background: rgba(13, 21, 30, 0.97);
-  border: 1px solid var(--line-strong);
-  box-shadow: 0 18px 38px -18px rgba(0, 0, 0, 0.9);
-  backdrop-filter: blur(10px);
+  gap: 8px;
+  max-width: 100%;
+  padding: 7px 8px 7px 7px;
+  border-radius: var(--radius-18);
+  border: 1px solid var(--line-2);
+  background: var(--surface-3);
+  box-shadow: var(--shadow-float);
   pointer-events: auto;
 }
 
-.toast-icon {
-  flex-shrink: 0;
+.toast-icon-wrap {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-pill);
+  background: var(--info-soft);
+  color: var(--info);
   margin-top: 1px;
 }
-.toast-success .toast-icon {
-  color: var(--ok);
+
+.toast-success .toast-icon-wrap {
+  background: var(--success-soft);
+  color: var(--success);
 }
-.toast-error .toast-icon {
+
+.toast-error .toast-icon-wrap {
+  background: var(--danger-soft);
   color: var(--danger);
 }
-.toast-warning .toast-icon {
-  color: var(--warn);
-}
-.toast-info .toast-icon {
+
+.toast-warning .toast-icon-wrap {
+  background: var(--accent-soft);
   color: var(--accent);
+}
+
+.toast-info .toast-icon-wrap {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.toast-icon {
+  flex: none;
 }
 
 .toast-body {
   flex: 1;
   min-width: 0;
-}
-.toast-title {
-  margin: 0;
-  font-size: 12.5px;
-  font-weight: 600;
-  line-height: 1.5;
-  color: var(--text);
-}
-.toast-message {
-  margin: 3px 0 0;
-  font-size: 11.5px;
-  line-height: 1.55;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-.toast-close {
-  flex-shrink: 0;
-  border: none;
-  background: none;
-  color: var(--faint);
-  padding: 2px;
-  border-radius: 5px;
-  cursor: pointer;
-}
-.toast-close:hover {
-  color: var(--text);
+  padding-top: 1px;
 }
 
-.toast-enter-active,
-.toast-leave-active {
-  transition: all 0.22s ease;
+.toast-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--text-1);
 }
-.toast-enter-from,
+
+.toast-message {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.toast-close {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-2) var(--ease),
+    color var(--dur-2) var(--ease),
+    transform var(--dur-1) var(--ease);
+}
+
+.toast-close:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+
+.toast-close:active {
+  transform: scale(0.94);
+}
+
+.toast-enter-active {
+  transition:
+    opacity var(--dur-3) var(--ease),
+    transform var(--dur-3) var(--ease);
+}
+
+.toast-leave-active {
+  transition:
+    opacity var(--dur-2) var(--ease),
+    transform var(--dur-2) var(--ease);
+}
+
+.toast-enter-from {
+  opacity: 0;
+  transform: translateY(10px) scale(0.97);
+}
+
 .toast-leave-to {
   opacity: 0;
-  transform: translateX(14px);
+  transform: translateY(6px);
 }
+
 .toast-move {
-  transition: transform 0.22s ease;
+  transition: transform var(--dur-2) var(--ease);
 }
 </style>
