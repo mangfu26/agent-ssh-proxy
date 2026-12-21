@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import {
+  ArrowDownToLine,
   ArrowRight,
   FilterX,
   ListChecks,
@@ -36,6 +37,8 @@ const terminalFilter = ref('')
 const search = ref('')
 
 const selectedId = ref('')
+const followLatest = ref(true)
+const tableWrap = ref<HTMLElement | null>(null)
 
 const hostMap = computed(() => new Map(hosts.value.map((host) => [host.id, host])))
 const terminalMap = computed(() => new Map(terminals.value.map((terminal) => [terminal.id, terminal])))
@@ -71,8 +74,22 @@ const selectedTask = computed(
   () => tasks.value.find((task) => task.id === selectedId.value) ?? null,
 )
 
-function selectTask(id: string): void {
-  selectedId.value = id
+function scrollListToTop(): void {
+  nextTick(() => {
+    const el = tableWrap.value
+    if (el) el.scrollTop = 0
+  })
+}
+
+function followLatestTask(): boolean {
+  const latest = filteredTasks.value[0]
+  if (!latest) {
+    selectedId.value = ''
+    return false
+  }
+  if (selectedId.value === latest.id) return false
+  selectedId.value = latest.id
+  return true
 }
 
 function ensureSelection(): void {
@@ -80,7 +97,34 @@ function ensureSelection(): void {
   selectedId.value = filteredTasks.value[0]?.id ?? ''
 }
 
-watch(filteredTasks, ensureSelection, { immediate: true })
+function selectTask(id: string): void {
+  const latest = filteredTasks.value[0]
+  if (followLatest.value && latest && id !== latest.id) {
+    followLatest.value = false
+  }
+  selectedId.value = id
+}
+
+function toggleFollowLatest(): void {
+  if (followLatest.value) {
+    followLatest.value = false
+    return
+  }
+  followLatest.value = true
+  if (followLatestTask()) scrollListToTop()
+}
+
+watch(
+  filteredTasks,
+  () => {
+    if (followLatest.value) {
+      if (followLatestTask()) scrollListToTop()
+      return
+    }
+    ensureSelection()
+  },
+  { immediate: true },
+)
 
 function hostName(id?: string | null): string {
   if (!id) return '—'
@@ -245,54 +289,35 @@ onMounted(async () => {
 
 <template>
   <div class="tasks-view">
-    <div class="toolbar">
-      <div class="toolbar-group">
-        <span v-if="activeCount > 0" class="pill accent">{{ activeCount }} 个进行中</span>
-      </div>
-      <div class="toolbar-group">
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="refreshing" @click="load(true)">
-          <RefreshCw :size="13" :class="{ spin: refreshing }" />
-          刷新
-        </button>
-        <RouterLink to="/terminals?new=1" class="btn btn-primary btn-sm">
-          <TerminalSquare :size="14" /> 新建终端
-        </RouterLink>
-      </div>
-    </div>
-
     <div class="filter-bar">
-      <label class="field">
-        <span class="field-label">状态</span>
-        <select v-model="statusFilter" class="select">
+      <div class="field">
+        <select v-model="statusFilter" class="select" aria-label="按状态筛选">
           <option value="">全部状态</option>
           <option v-for="option in taskStatusOptions" :key="option.value" :value="option.value">
             {{ option.label }}
           </option>
         </select>
-      </label>
-      <label class="field">
-        <span class="field-label">主机</span>
-        <select v-model="hostFilter" class="select">
+      </div>
+      <div class="field">
+        <select v-model="hostFilter" class="select" aria-label="按主机筛选">
           <option value="">全部主机</option>
           <option v-for="host in hosts" :key="host.id" :value="host.id">{{ host.name }}</option>
         </select>
-      </label>
-      <label class="field">
-        <span class="field-label">终端</span>
-        <select v-model="terminalFilter" class="select">
+      </div>
+      <div class="field">
+        <select v-model="terminalFilter" class="select" aria-label="按终端筛选">
           <option value="">全部终端</option>
           <option v-for="terminal in terminalOptions" :key="terminal.id" :value="terminal.id">
             {{ terminal.title || shortId(terminal.id) }} · {{ hostName(terminal.host_id) }}
           </option>
         </select>
-      </label>
-      <label class="field filter-grow">
-        <span class="field-label">搜索</span>
+      </div>
+      <div class="field filter-grow">
         <div class="search-inline">
           <Search :size="13" />
           <input v-model="search" class="input" placeholder="命令、目的或任务 ID…" aria-label="搜索任务" />
         </div>
-      </label>
+      </div>
       <button
         v-if="hasFilters"
         type="button"
@@ -301,6 +326,27 @@ onMounted(async () => {
       >
         <FilterX :size="13" /> 清除筛选
       </button>
+      <div class="toolbar-group tasks-bar-right">
+        <span v-if="activeCount > 0" class="pill accent">{{ activeCount }} 个进行中</span>
+        <button
+          type="button"
+          class="tool-chip"
+          :class="{ active: followLatest }"
+          :aria-pressed="followLatest"
+          :title="followLatest ? '查看最新已开启' : '查看最新已关闭'"
+          @click="toggleFollowLatest"
+        >
+          <ArrowDownToLine :size="13" />
+          查看最新
+        </button>
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="refreshing" @click="load(true)">
+          <RefreshCw :size="13" :class="{ spin: refreshing }" />
+          刷新
+        </button>
+        <RouterLink to="/terminals?new=1" class="btn btn-primary btn-sm">
+          <TerminalSquare :size="14" /> 新建终端
+        </RouterLink>
+      </div>
     </div>
 
     <ErrorNote v-if="loadError" :message="loadError" detail="无法获取任务列表。" retryable @retry="load()" />
@@ -339,7 +385,7 @@ onMounted(async () => {
 
       <div v-else class="tasks-split">
         <div class="card table-card">
-          <div class="table-wrap">
+          <div ref="tableWrap" class="table-wrap">
             <table class="data-table tasks-table">
               <thead>
                 <tr>
@@ -423,31 +469,14 @@ onMounted(async () => {
             <template v-if="selectedTask">
               <pre class="command-text">{{ selectedTask.command }}</pre>
               <div class="command-meta">
-                <span class="meta-host">{{ hostName(selectedTask.host_id) }}</span>
-                <span class="meta-sep" aria-hidden="true">·</span>
-                <span class="meta-terminal mono">{{ terminalName(selectedTask.terminal_id) }}</span>
-                <span class="meta-sep" aria-hidden="true">·</span>
-                <span class="meta-exit">
-                  退出码
-                  <span
-                    class="exit-code mono"
-                    :class="{
-                      ok: selectedTask.exit_code === 0,
-                      bad:
-                        typeof selectedTask.exit_code === 'number' && selectedTask.exit_code !== 0,
-                    }"
-                  >
-                    {{
-                      selectedTask.exit_code === null || selectedTask.exit_code === undefined
-                        ? '—'
-                        : selectedTask.exit_code
-                    }}
-                  </span>
+                <span
+                  v-if="selectedTask.purpose"
+                  class="meta-purpose"
+                  :title="`目的：${selectedTask.purpose}`"
+                >
+                  目的：{{ selectedTask.purpose }}
                 </span>
-                <template v-if="selectedTask.purpose">
-                  <span class="meta-sep" aria-hidden="true">·</span>
-                  <span class="meta-purpose">目的：{{ selectedTask.purpose }}</span>
-                </template>
+                <span v-else class="meta-purpose">未填写目的</span>
               </div>
             </template>
             <p v-else class="command-empty">在任务列表中选择一条任务，这里会显示完整命令。</p>
@@ -474,11 +503,6 @@ onMounted(async () => {
   min-height: 520px;
 }
 
-.toolbar {
-  min-height: 40px;
-}
-
-.tasks-view > .toolbar,
 .tasks-view > .filter-bar {
   margin-bottom: 0;
 }
@@ -488,7 +512,8 @@ onMounted(async () => {
   min-width: 120px;
 }
 .filter-bar .field.filter-grow {
-  flex: 1 1 200px;
+  flex: 1 1 180px;
+  max-width: 240px;
   min-width: 150px;
 }
 .filter-bar .select,
@@ -512,7 +537,14 @@ onMounted(async () => {
   padding-left: 28px;
 }
 .filter-reset {
-  margin-bottom: 1px;
+  align-self: flex-end;
+  margin-bottom: 3px;
+}
+
+.tasks-bar-right {
+  margin-left: auto;
+  height: 32px;
+  align-items: center;
 }
 
 .tasks-fill {
@@ -541,7 +573,7 @@ onMounted(async () => {
 }
 
 .table-card {
-  flex: 3 1 0;
+  flex: 1 1 0;
   min-height: 150px;
   display: flex;
   flex-direction: column;
@@ -610,7 +642,7 @@ onMounted(async () => {
 }
 
 .task-preview {
-  flex: 2 1 0;
+  flex: 1 1 0;
   min-height: 170px;
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
@@ -650,7 +682,6 @@ onMounted(async () => {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 6px;
   min-width: 0;
   margin-top: 8px;
   padding: 8px 12px 10px;
@@ -659,28 +690,6 @@ onMounted(async () => {
   color: var(--text-3);
   white-space: nowrap;
   overflow: hidden;
-}
-.meta-sep {
-  flex: none;
-  color: var(--line-3);
-}
-.meta-host {
-  color: var(--text-2);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.meta-terminal {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.meta-exit {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.command-meta .exit-code {
-  font-size: 11px;
 }
 .meta-purpose {
   min-width: 0;
@@ -751,6 +760,16 @@ onMounted(async () => {
   margin-top: 2px;
   font-size: 10px;
   color: var(--text-3);
+}
+
+@media (max-width: 620px) {
+  .tasks-bar-right {
+    margin-left: 0;
+    width: 100%;
+    height: auto;
+    min-height: 30px;
+    justify-content: flex-end;
+  }
 }
 
 @media (max-width: 900px) {

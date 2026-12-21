@@ -13,7 +13,7 @@ import (
 // git tag and overrides it with -ldflags "-X agent-ssh-proxy/internal/core.Version=<version>".
 // It must stay a package-level variable because the linker's -X flag only
 // patches string variables, not constants.
-var Version = "0.4.0"
+var Version = "0.5.0"
 
 // TimeFormat is the RFC3339 layout used for every timestamp on the wire.
 const TimeFormat = time.RFC3339

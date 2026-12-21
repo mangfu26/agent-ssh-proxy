@@ -1189,6 +1189,46 @@ table.data-table {
   white-space: nowrap;
 }
 
+.tool-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-2);
+  background: var(--surface-1);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-2) var(--ease),
+    border-color var(--dur-2) var(--ease),
+    color var(--dur-2) var(--ease),
+    transform var(--dur-1) var(--ease);
+}
+.tool-chip:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--line-3);
+  color: var(--text-1);
+}
+.tool-chip:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.tool-chip:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+.tool-chip.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+
 .segmented {
   display: inline-flex;
   align-items: center;
