@@ -2,7 +2,7 @@
 
 > 本文档覆盖 REST 路由、请求/响应形状、错误码、鉴权与同源规则，以及 MCP 工具契约。阅读时机：改动接口、新增 MCP 工具、编写客户端或对接 Agent 前。任务/输出语义见 [protocol.md](protocol.md)。
 
-服务默认地址 `http://127.0.0.1:8080`，版本 `0.5.0`。除 `/healthz` 和 Web 静态资源外，`/api/...` 与 `/mcp` 都需要认证。
+服务默认地址 `http://127.0.0.1:8080`，版本 `0.5.1`。除 `/healthz` 和 Web 静态资源外，`/api/...` 与 `/mcp` 都需要认证。
 
 ## 认证与同源
 
@@ -67,7 +67,7 @@ Authorization: Bearer <服务访问令牌>
 `GET /healthz`（仅 GET）：
 
 ```json
-{ "status": "ok", "version": "0.5.0" }
+{ "status": "ok", "version": "0.5.1" }
 ```
 
 其他方法返回 `405 method_not_allowed`。
@@ -79,7 +79,7 @@ Authorization: Bearer <服务访问令牌>
   "listen": "127.0.0.1:8080",
   "data_dir": "C:\\Users\\me\\AppData\\Roaming\\agent-ssh-proxy",
   "max_terminals_per_host": 10,
-  "version": "0.5.0",
+  "version": "0.5.1",
   "mcp_endpoint": "/mcp",
   "idle_timeout_minutes": 10,
   "task_output_limit_mib": 100

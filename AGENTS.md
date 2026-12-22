@@ -10,7 +10,7 @@
 - 形态：单个跨平台 Go 二进制（Windows / Linux / macOS），内嵌中文 Web 管理台，运行时**无需** Go、Node.js 或系统 OpenSSH。
 - 接入：Web 管理台（人类）+ MCP（Agent），共用同一服务内核。
 - 核心能力：密码/私钥认证、凭据独立复用、每主机默认最多 10 个有状态终端（可配置）、异步命令任务、增量输出、完整审计、主机指纹确认、审批扩展点。
-- 当前版本：`0.5.0`。模块名 `agent-ssh-proxy`，入口 `cmd/agent-ssh-proxy/`。
+- 当前版本：`0.5.1`。模块名 `agent-ssh-proxy`，入口 `cmd/agent-ssh-proxy/`。
 - 默认监听 `127.0.0.1:8080`；数据目录为系统标准配置目录下的 `agent-ssh-proxy`（Go `os.UserConfigDir`），可用 `--data-dir` 覆盖，见 [docs/deployment.md](docs/deployment.md)。
 
 ## docs/ 索引

@@ -1200,7 +1200,7 @@ onMounted(async () => {
 }
 
 .settings-view {
-  max-width: 760px;
+  min-width: 0;
 }
 
 @media (max-width: 1050px) {
