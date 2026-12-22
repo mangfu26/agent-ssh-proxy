@@ -23,10 +23,10 @@
 | `go test ./internal/sshx ./internal/store -count=3` | 三轮通过，无 flake。 |
 | 六平台交叉编译（windows/linux/darwin × amd64/arm64） | 全部成功，产物为 `dist/<平台>-<架构>/agent-ssh-proxy[.exe]`。 |
 | 产物命名校验（release 流水线步骤的本地等价逻辑） | 通过：正确命名接受；平台后缀、版本号后缀、空产物均拒绝。该步骤只在 tag 发版流水线执行，已在 GitHub 实际运行通过。 |
-| 版本注入（`-ldflags -X agent-ssh-proxy/internal/core.Version=...`） | 通过：注入构建的启动横幅显示 `9.9.9-test`；不注入时启动横幅与 `/healthz` 显示 `core.Version` 的 `0.5.0`。`--version` 直接读取 `core.Version` 输出 `agent-ssh-proxy <版本>`。 |
-| 命令行只读动作（临时构建二进制实测，不覆盖 `dist/` 产物） | 通过：`--help` 与 `-h` 在 stdout 输出中文双横线用法并退出 0；`--version` 输出 `agent-ssh-proxy 0.5.0` 退出 0 且不创建 `--data-dir`；`--print-token --data-dir <已有令牌目录>` 仅输出令牌一行、退出 0 且目录无新增/修改文件；缺失数据目录报中文错误退出 1 且不创建目录；未知参数输出中文前缀与用法退出 1。 |
-| CHANGELOG 版本段落提取（`release.yml` 的 awk 逻辑） | 通过：`0.5.0` 段落提取非空并作为 Release 正文；不存在的版本提取为空。 |
-| GitHub Release 流水线整体 | 通过：`v0.5.0` 已在 GitHub 真实发版（commit `063e9be`，Release #6 运行约 3m07s 成功）——tag 在 main 校验、版本一致性校验、CHANGELOG 段落提取、六平台构建（`--all`）、命名校验、逐平台 zip 内容校验、Release 创建全部通过；Release 正文为 CHANGELOG `0.5.0` 段落，附件为 6 个 `agent-ssh-proxy-<平台>-<架构>.zip`（均 `uploaded`，约 5.5–6.1 MB），`releases/latest` 指向 `v0.5.0`。 |
+| 版本注入（`-ldflags -X agent-ssh-proxy/internal/core.Version=...`） | 通过：注入构建的启动横幅显示 `9.9.9-test`；不注入时启动横幅与 `/healthz` 显示 `core.Version` 的 `0.5.1`。`--version` 直接读取 `core.Version` 输出 `agent-ssh-proxy <版本>`。 |
+| 命令行只读动作（临时构建二进制实测，不覆盖 `dist/` 产物） | 通过：`--help` 与 `-h` 在 stdout 输出中文双横线用法并退出 0；`--version` 输出 `agent-ssh-proxy 0.5.1` 退出 0 且不创建 `--data-dir`；`--print-token --data-dir <已有令牌目录>` 仅输出令牌一行、退出 0 且目录无新增/修改文件；缺失数据目录报中文错误退出 1 且不创建目录；未知参数输出中文前缀与用法退出 1。 |
+| CHANGELOG 版本段落提取（`release.yml` 的 awk 逻辑） | 通过：`0.5.1` 段落提取非空并作为 Release 正文；不存在的版本提取为空。 |
+| GitHub Release 流水线整体 | 通过：`v0.5.1` 已在 GitHub 真实发版（commit `9d50e1e`，Release workflow #7 运行约 3m33s 成功）——tag 在 main 校验、版本一致性校验、CHANGELOG 段落提取、六平台构建（`--all`）、命名校验、逐平台 zip 内容校验、Release 创建全部通过；Release 正文为 CHANGELOG `0.5.1` 段落，附件为 6 个 `agent-ssh-proxy-<平台>-<架构>.zip`（均 `uploaded`，约 5.50–6.11 MB），`releases/latest` 指向 `v0.5.1`。 |
 | `scripts/smoke.mjs` | 34 项检查通过（本次在独立数据目录实例上复跑通过），含 SSE 鉴权、事件流响应头、REST 变更触发事件、`Last-Event-ID` 补发与 `resync`。 |
 | 管理台实时更新、重连与 `resync`（真实浏览器，独立数据目录实例） | 通过：REST 写入实时驱动主机、凭据、审计、设置页面更新与删除；设置草稿在外部更新时保持；未登录页面不连接 `/api/events`；服务重启后顶栏显示连接中断、自动重连恢复并经 `resync` 继续接收事件。 |
 | Go 服务入口测试 | 通过：回环地址判定、默认数据目录（`os.UserConfigDir` 拼接）、`--data-dir` 覆盖、令牌/主密钥复用、损坏秘密文件不被覆盖；中文帮助（双横线参数名、不出现单横线误展示、`--help`/`-h` 输出到 stdout 且退出码 0）、未知参数中文提示与用法并非零退出、`--version`（输出含 `core.Version`、不产生文件、优先于 `--print-token`）、`--print-token`（精确输出已有令牌且不创建/修改文件、与 `--data-dir` 组合、缺失令牌或数据目录报错且不创建、损坏令牌报错且不覆盖、错误不回显令牌内容）、`explicitAutostartArgs` 忽略退出类参数。 |
