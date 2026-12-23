@@ -163,10 +163,12 @@ func (s *Server) routes() {
 
 	s.mux.Handle("GET /api/terminals", s.protect(http.HandlerFunc(s.handleListTerminals)))
 	s.mux.Handle("POST /api/terminals", s.protect(http.HandlerFunc(s.handleCreateTerminal)))
+	s.mux.Handle("GET /api/terminals/{id}", s.protect(http.HandlerFunc(s.handleGetTerminal)))
 	s.mux.Handle("DELETE /api/terminals/{id}", s.protect(http.HandlerFunc(s.handleDeleteTerminal)))
 
 	s.mux.Handle("GET /api/tasks", s.protect(http.HandlerFunc(s.handleListTasks)))
 	s.mux.Handle("POST /api/tasks", s.protect(http.HandlerFunc(s.handleCreateTask)))
+	s.mux.Handle("GET /api/tasks/summary", s.protect(http.HandlerFunc(s.handleTaskSummary)))
 	s.mux.Handle("GET /api/tasks/{id}", s.protect(http.HandlerFunc(s.handleGetTask)))
 	s.mux.Handle("POST /api/tasks/{id}/interrupt", s.protect(http.HandlerFunc(s.handleInterruptTask)))
 	s.mux.Handle("GET /api/tasks/{id}/output", s.protect(http.HandlerFunc(s.handleTaskOutput)))

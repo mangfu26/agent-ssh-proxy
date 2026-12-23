@@ -293,7 +293,7 @@ func TestConfigurationDeletionKeepsHistory(t *testing.T) {
 	if _, err := os.Stat(outputPath); err != nil {
 		t.Fatalf("task output file vanished: %v", err)
 	}
-	entries, err := st.ListAudit(ctx, 10, s.host.ID)
+	entries, err := st.ListAudit(ctx, 10, s.host.ID, 0)
 	if err != nil {
 		t.Fatalf("list audit: %v", err)
 	}

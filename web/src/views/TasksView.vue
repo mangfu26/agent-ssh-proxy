@@ -5,7 +5,9 @@ import {
   ArrowDownToLine,
   ArrowRight,
   FilterX,
+  History,
   ListChecks,
+  Loader2,
   RefreshCw,
   Search,
   SquareTerminal,
@@ -18,8 +20,8 @@ import LoadingBlock from '../components/LoadingBlock.vue'
 import OutputViewer from '../components/OutputViewer.vue'
 import CopyButton from '../components/CopyButton.vue'
 import { api } from '../api/endpoints'
-import type { Host, Task, Terminal } from '../api/types'
-import { errorMessage } from '../lib/toast'
+import type { Host, Task, TaskSummary, Terminal } from '../api/types'
+import { errorMessage, toast } from '../lib/toast'
 import { isTaskActive, taskStatusOptions } from '../lib/status'
 import { formatDateTime, relativeTime, shortId } from '../lib/format'
 import { useResync, useStreamEvent } from '../lib/realtime'
@@ -30,6 +32,11 @@ const terminals = ref<Terminal[]>([])
 const loading = ref(true)
 const refreshing = ref(false)
 const loadError = ref('')
+const taskHasMore = ref(false)
+const loadingMore = ref(false)
+const summary = ref<TaskSummary>({ active: 0, awaiting_approval: 0, abnormal_24h: 0 })
+const summaryLoaded = ref(false)
+let taskCursor: string | null = null
 
 const statusFilter = ref('')
 const hostFilter = ref('')
@@ -68,7 +75,11 @@ const filteredTasks = computed(() => {
   return [...list].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
 })
 
-const activeCount = computed(() => tasks.value.filter((task) => isTaskActive(task.status)).length)
+const activeCount = computed(() =>
+  summaryLoaded.value
+    ? summary.value.active
+    : tasks.value.filter((task) => isTaskActive(task.status)).length,
+)
 
 const selectedTask = computed(
   () => tasks.value.find((task) => task.id === selectedId.value) ?? null,
@@ -137,7 +148,10 @@ function terminalName(id?: string | null): string {
   return terminal ? terminal.title || shortId(terminal.id) : shortId(id)
 }
 
-const TASK_LIMIT = 500
+const TASK_PAGE_SIZE = 50
+const TASK_CAP = 500
+const TERMINAL_OPEN_LIMIT = 500
+const TERMINAL_CLOSED_LIMIT = 100
 
 function byCreatedAsc<T extends { id: string; created_at: string }>(a: T, b: T): number {
   const diff = new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
@@ -145,12 +159,22 @@ function byCreatedAsc<T extends { id: string; created_at: string }>(a: T, b: T):
   return a.id.localeCompare(b.id)
 }
 
+function compareTasksNewest(a: Task, b: Task): number {
+  const diff = new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+  if (diff !== 0) return diff
+  return b.id.localeCompare(a.id)
+}
+
 function sortTasksNewest(list: Task[]): Task[] {
-  return [...list].sort((a, b) => {
-    const diff = new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-    if (diff !== 0) return diff
-    return b.id.localeCompare(a.id)
-  })
+  return [...list].sort(compareTasksNewest)
+}
+
+function mergeTerminals(...lists: Terminal[][]): Terminal[] {
+  const map = new Map<string, Terminal>()
+  for (const list of lists) {
+    for (const terminal of list) map.set(terminal.id, terminal)
+  }
+  return [...map.values()].sort(byCreatedAsc)
 }
 
 function matchesFilters(task: Task): boolean {
@@ -167,15 +191,11 @@ function upsertHost(host: Host): void {
 }
 
 function upsertTerminal(terminal: Terminal): void {
-  const index = terminals.value.findIndex((item) => item.id === terminal.id)
-  if (index >= 0) {
-    const next = [...terminals.value]
-    next[index] = terminal
-    terminals.value = next
-  } else {
-    terminals.value = [...terminals.value, terminal]
-  }
-  terminals.value = [...terminals.value].sort(byCreatedAsc)
+  const exists = terminals.value.some((item) => item.id === terminal.id)
+  if (!exists && terminal.status === 'closed') return
+  terminals.value = [...terminals.value.filter((item) => item.id !== terminal.id), terminal].sort(
+    byCreatedAsc,
+  )
 }
 
 function applyTaskEvent(task: Task): void {
@@ -184,14 +204,47 @@ function applyTaskEvent(task: Task): void {
     if (exists) tasks.value = tasks.value.filter((item) => item.id !== task.id)
     return
   }
-  tasks.value = sortTasksNewest([
+  const merged = sortTasksNewest([
     ...tasks.value.filter((item) => item.id !== task.id),
     task,
-  ]).slice(0, TASK_LIMIT)
+  ])
+  if (merged.length > TASK_CAP) {
+    const kept = merged.slice(0, TASK_CAP)
+    taskCursor = kept[kept.length - 1]?.id ?? taskCursor
+    taskHasMore.value = true
+    tasks.value = kept
+    return
+  }
+  tasks.value = merged
+}
+
+let summaryRefreshing = false
+let summaryPending = false
+async function refreshSummary(): Promise<void> {
+  if (summaryRefreshing) {
+    summaryPending = true
+    return
+  }
+  summaryRefreshing = true
+  try {
+    do {
+      summaryPending = false
+      try {
+        summary.value = await api.taskSummary()
+        summaryLoaded.value = true
+      } catch {
+        summaryLoaded.value = false
+      }
+    } while (summaryPending)
+  } finally {
+    summaryRefreshing = false
+  }
 }
 
 let eventEpoch = 0
 let pendingReload = false
+let pageEpoch = 0
+let loadMoreSeq = 0
 function markEvent(): void {
   eventEpoch += 1
 }
@@ -202,6 +255,9 @@ async function load(silent = false) {
     return
   }
   refreshing.value = true
+  pageEpoch += 1
+  loadMoreSeq += 1
+  loadingMore.value = false
   if (!silent) loading.value = true
   loadError.value = ''
   const epochAtStart = eventEpoch
@@ -210,21 +266,77 @@ async function load(silent = false) {
       status: statusFilter.value || undefined,
       host_id: hostFilter.value || undefined,
       terminal_id: terminalFilter.value || undefined,
+      limit: TASK_PAGE_SIZE,
     }),
     api.listHosts(),
-    api.listTerminals(),
+    api.listTerminals({ scope: 'open', limit: TERMINAL_OPEN_LIMIT }),
+    api.listTerminals({ scope: 'closed', limit: TERMINAL_CLOSED_LIMIT }),
+    api.taskSummary(),
   ])
-  const [t, h, term] = results
-  if (t.status === 'fulfilled') tasks.value = sortTasksNewest(t.value).slice(0, TASK_LIMIT)
-  else loadError.value = errorMessage(t.reason)
+  const [t, h, openTerms, closedTerms, s] = results
+  if (t.status === 'fulfilled') {
+    const sorted = sortTasksNewest(t.value)
+    tasks.value = sorted
+    taskCursor = sorted.length > 0 ? (sorted[sorted.length - 1]?.id ?? null) : null
+    taskHasMore.value = t.value.length === TASK_PAGE_SIZE
+  } else loadError.value = errorMessage(t.reason)
   if (h.status === 'fulfilled') hosts.value = [...h.value].sort(byCreatedAsc)
-  if (term.status === 'fulfilled') terminals.value = [...term.value].sort(byCreatedAsc)
+  if (openTerms.status === 'fulfilled' || closedTerms.status === 'fulfilled') {
+    const lists: Terminal[][] = []
+    if (openTerms.status === 'fulfilled') lists.push(openTerms.value)
+    if (closedTerms.status === 'fulfilled') lists.push(closedTerms.value)
+    terminals.value = mergeTerminals(...lists)
+  }
+  if (s.status === 'fulfilled') {
+    summary.value = s.value
+    summaryLoaded.value = true
+  } else {
+    summaryLoaded.value = false
+  }
   loading.value = false
   refreshing.value = false
   if (eventEpoch !== epochAtStart) pendingReload = true
   if (pendingReload) {
     pendingReload = false
     void load(true)
+  }
+}
+
+async function loadMoreTasks(): Promise<void> {
+  if (loadingMore.value || refreshing.value || !taskHasMore.value) return
+  const cursor = taskCursor
+  if (!cursor) {
+    taskHasMore.value = false
+    return
+  }
+  const seq = ++loadMoreSeq
+  const epochAtStart = pageEpoch
+  loadingMore.value = true
+  try {
+    const page = await api.listTasks({
+      status: statusFilter.value || undefined,
+      host_id: hostFilter.value || undefined,
+      terminal_id: terminalFilter.value || undefined,
+      before: cursor,
+      limit: TASK_PAGE_SIZE,
+    })
+    if (seq !== loadMoreSeq || epochAtStart !== pageEpoch) return
+    const sortedPage = sortTasksNewest(page)
+    if (sortedPage.length > 0) {
+      taskCursor = sortedPage[sortedPage.length - 1]?.id ?? cursor
+    }
+    const merged = new Map(tasks.value.map((task) => [task.id, task]))
+    for (const task of page) {
+      if (!merged.has(task.id)) merged.set(task.id, task)
+    }
+    tasks.value = sortTasksNewest([...merged.values()])
+    taskHasMore.value = page.length === TASK_PAGE_SIZE
+  } catch (err) {
+    if (seq === loadMoreSeq && epochAtStart === pageEpoch) {
+      toast.error('加载更早任务失败', errorMessage(err))
+    }
+  } finally {
+    if (seq === loadMoreSeq) loadingMore.value = false
   }
 }
 
@@ -254,6 +366,7 @@ watch([statusFilter, terminalFilter], () => {
 useStreamEvent<Task>(['task.created', 'task.updated'], (task) => {
   markEvent()
   applyTaskEvent(task)
+  void refreshSummary()
 })
 useStreamEvent<Host>(['host.created', 'host.updated'], (host) => {
   markEvent()
@@ -453,6 +566,20 @@ onMounted(async () => {
               </tbody>
             </table>
           </div>
+          <div class="table-foot">
+            <span>已加载 {{ tasks.length }} 条 · 每页 {{ TASK_PAGE_SIZE }} 条</span>
+            <button
+              v-if="taskHasMore"
+              type="button"
+              class="btn btn-ghost btn-xs"
+              :disabled="loadingMore || refreshing"
+              @click="loadMoreTasks"
+            >
+              <Loader2 v-if="loadingMore" :size="11" class="spin" />
+              <History v-else :size="11" />
+              {{ loadingMore ? '加载中…' : '加载更早任务' }}
+            </button>
+          </div>
         </div>
 
         <div class="task-preview">
@@ -593,6 +720,19 @@ onMounted(async () => {
 }
 .tasks-table td {
   padding: 3px 10px;
+}
+
+.table-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 12px;
+  border-top: 1px solid var(--line-1);
+  font-size: 10.5px;
+  color: var(--text-3);
 }
 
 .task-row {

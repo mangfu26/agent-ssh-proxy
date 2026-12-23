@@ -4,6 +4,8 @@ import {
   AlertTriangle,
   ArrowUpRight,
   FilterX,
+  History,
+  Loader2,
   RefreshCw,
   ScrollText,
   Search,
@@ -14,7 +16,7 @@ import ErrorNote from '../components/ErrorNote.vue'
 import LoadingBlock from '../components/LoadingBlock.vue'
 import { api } from '../api/endpoints'
 import type { AuditEntry, Host } from '../api/types'
-import { errorMessage } from '../lib/toast'
+import { errorMessage, toast } from '../lib/toast'
 import { auditTypeLabel } from '../lib/status'
 import { formatDateTime, relativeTime, shortId } from '../lib/format'
 import { useResync, useStreamEvent } from '../lib/realtime'
@@ -27,6 +29,11 @@ const loadError = ref('')
 const hostFilter = ref('')
 const limit = ref(100)
 const search = ref('')
+const auditHasMore = ref(false)
+const loadingMore = ref(false)
+
+const MAX_AUDIT_ROWS = 1000
+let auditCursor: number | null = null
 
 const hostMap = computed(() => new Map(hosts.value.map((host) => [host.id, host])))
 
@@ -70,13 +77,21 @@ function applyAuditEntry(entry: AuditEntry): void {
   if (!entry || typeof entry.id !== 'number') return
   if (hostFilter.value && entry.host_id !== hostFilter.value) return
   if (entries.value.some((item) => item.id === entry.id)) return
-  entries.value = [entry, ...entries.value]
-    .sort((a, b) => b.id - a.id)
-    .slice(0, limit.value)
+  const merged = [entry, ...entries.value].sort((a, b) => b.id - a.id)
+  if (merged.length > MAX_AUDIT_ROWS) {
+    const kept = merged.slice(0, MAX_AUDIT_ROWS)
+    auditCursor = kept[kept.length - 1]?.id ?? auditCursor
+    auditHasMore.value = true
+    entries.value = kept
+    return
+  }
+  entries.value = merged
 }
 
 let eventEpoch = 0
 let pendingReload = false
+let pageEpoch = 0
+let loadMoreSeq = 0
 function markEvent(): void {
   eventEpoch += 1
 }
@@ -87,6 +102,9 @@ async function load(silent = false) {
     return
   }
   refreshing.value = true
+  pageEpoch += 1
+  loadMoreSeq += 1
+  loadingMore.value = false
   if (!silent) loading.value = true
   loadError.value = ''
   const epochAtStart = eventEpoch
@@ -95,7 +113,10 @@ async function load(silent = false) {
       api.listAudit(limit.value, hostFilter.value || undefined),
       api.listHosts().catch(() => hosts.value),
     ])
-    entries.value = audit
+    const sorted = [...audit].sort((a, b) => b.id - a.id)
+    entries.value = sorted
+    auditCursor = sorted.length > 0 ? (sorted[sorted.length - 1]?.id ?? null) : null
+    auditHasMore.value = audit.length === limit.value
     hosts.value = [...hostList].sort(byCreatedAsc)
   } catch (err) {
     loadError.value = errorMessage(err)
@@ -107,6 +128,38 @@ async function load(silent = false) {
       pendingReload = false
       void load(true)
     }
+  }
+}
+
+async function loadMoreAudit(): Promise<void> {
+  if (loadingMore.value || refreshing.value || !auditHasMore.value) return
+  const cursor = auditCursor
+  if (cursor === null) {
+    auditHasMore.value = false
+    return
+  }
+  const seq = ++loadMoreSeq
+  const epochAtStart = pageEpoch
+  loadingMore.value = true
+  try {
+    const page = await api.listAudit(limit.value, hostFilter.value || undefined, cursor)
+    if (seq !== loadMoreSeq || epochAtStart !== pageEpoch) return
+    const sortedPage = [...page].sort((a, b) => b.id - a.id)
+    if (sortedPage.length > 0) {
+      auditCursor = sortedPage[sortedPage.length - 1]?.id ?? cursor
+    }
+    const merged = new Map(entries.value.map((entry) => [entry.id, entry]))
+    for (const entry of page) {
+      if (!merged.has(entry.id)) merged.set(entry.id, entry)
+    }
+    entries.value = [...merged.values()].sort((a, b) => b.id - a.id)
+    auditHasMore.value = page.length === limit.value
+  } catch (err) {
+    if (seq === loadMoreSeq && epochAtStart === pageEpoch) {
+      toast.error('加载更早审计失败', errorMessage(err))
+    }
+  } finally {
+    if (seq === loadMoreSeq) loadingMore.value = false
   }
 }
 
@@ -156,9 +209,9 @@ onMounted(() => {
       <label class="field">
         <span class="field-label">条数</span>
         <select v-model.number="limit" class="select">
-          <option :value="50">最近 50 条</option>
-          <option :value="100">最近 100 条</option>
-          <option :value="200">最近 200 条</option>
+          <option :value="50">每页 50 条</option>
+          <option :value="100">每页 100 条</option>
+          <option :value="200">每页 200 条</option>
         </select>
       </label>
       <label class="field filter-grow">
@@ -274,10 +327,25 @@ onMounted(() => {
           </table>
         </div>
         <div class="table-foot">
-          <span>显示 {{ filtered.length }} 条 · 请求上限 {{ limit }} 条</span>
-          <span v-if="entries.some((entry) => entry.type === 'awaiting_approval')">
-            <AlertTriangle :size="10" /> 审批记录为扩展预留
-          </span>
+          <div class="table-foot-info">
+            <span>
+              显示 {{ filtered.length }} 条 · 已加载 {{ entries.length }} 条 · 每页 {{ limit }} 条
+            </span>
+            <span v-if="entries.some((entry) => entry.type === 'awaiting_approval')">
+              <AlertTriangle :size="10" /> 审批记录为扩展预留
+            </span>
+          </div>
+          <button
+            v-if="auditHasMore"
+            type="button"
+            class="btn btn-ghost btn-xs"
+            :disabled="loadingMore || refreshing"
+            @click="loadMoreAudit"
+          >
+            <Loader2 v-if="loadingMore" :size="11" class="spin" />
+            <History v-else :size="11" />
+            {{ loadingMore ? '加载中…' : '加载更早审计' }}
+          </button>
         </div>
       </div>
     </template>
@@ -402,6 +470,14 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+
+.table-foot-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 @media (max-width: 620px) {

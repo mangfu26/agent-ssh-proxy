@@ -1,13 +1,19 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
+	"agent-ssh-proxy/internal/core"
 	"agent-ssh-proxy/internal/sshx"
 	"agent-ssh-proxy/internal/store"
 )
+
+// maxTaskListLimit caps the page size of GET /api/tasks.
+const maxTaskListLimit = 1000
 
 type taskInput struct {
 	TerminalID string `json:"terminal_id"`
@@ -29,17 +35,45 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	tasks, err := s.store.ListTasks(r.Context(), store.TaskFilter{
+	if limit > maxTaskListLimit {
+		limit = maxTaskListLimit
+	}
+	filter := store.TaskFilter{
 		TerminalID: q.Get("terminal_id"),
 		HostID:     q.Get("host_id"),
 		Status:     q.Get("status"),
 		Limit:      limit,
-	})
+	}
+	if before := q.Get("before"); before != "" {
+		// The cursor task must exist, but it does not have to match the
+		// current filter: paging continues strictly after its position.
+		cursor, err := s.store.GetTask(r.Context(), before)
+		if err != nil {
+			if errors.Is(err, core.ErrNotFound) {
+				writeErr(w, http.StatusBadRequest, "invalid_cursor", "cursor task not found")
+				return
+			}
+			writeAPIError(w, err)
+			return
+		}
+		filter.BeforeCreatedAt = cursor.CreatedAt
+		filter.BeforeID = cursor.ID
+	}
+	tasks, err := s.store.ListTasks(r.Context(), filter)
 	if err != nil {
 		writeAPIError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, tasks)
+}
+
+func (s *Server) handleTaskSummary(w http.ResponseWriter, r *http.Request) {
+	summary, err := s.store.SummarizeTasks(r.Context(), time.Now())
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, summary)
 }
 
 func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {

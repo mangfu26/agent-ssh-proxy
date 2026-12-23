@@ -2,7 +2,7 @@
 
 > 本文档覆盖 REST 路由、请求/响应形状、错误码、鉴权与同源规则，以及 MCP 工具契约。阅读时机：改动接口、新增 MCP 工具、编写客户端或对接 Agent 前。任务/输出语义见 [protocol.md](protocol.md)。
 
-服务默认地址 `http://127.0.0.1:8080`，版本 `0.5.1`。除 `/healthz` 和 Web 静态资源外，`/api/...` 与 `/mcp` 都需要认证。
+服务默认地址 `http://127.0.0.1:8080`，版本 `0.6.0`。除 `/healthz` 和 Web 静态资源外，`/api/...` 与 `/mcp` 都需要认证。
 
 ## 认证与同源
 
@@ -53,9 +53,11 @@ Authorization: Bearer <服务访问令牌>
 | GET / POST | `/api/profiles` | 列出 / 创建连接身份。 |
 | PUT / DELETE | `/api/profiles/{id}` | 更新 / 删除连接身份。 |
 | POST | `/api/profiles/{id}/test` | 测试 SSH 认证；可确认主机指纹。 |
-| GET / POST | `/api/terminals` | 列出 / 打开终端。 |
+| GET / POST | `/api/terminals` | 按页列出 / 打开终端，支持 `scope`、`limit`、`before`。 |
+| GET | `/api/terminals/{id}` | 查询单个终端（含实时状态）。 |
 | DELETE | `/api/terminals/{id}` | 关闭终端。 |
-| GET / POST | `/api/tasks` | 列出 / 提交任务。 |
+| GET / POST | `/api/tasks` | 按页列出 / 提交任务，列表支持 `limit`、`before` 与筛选。 |
+| GET | `/api/tasks/summary` | 任务轻量统计（活跃、待审批、24 小时内异常数）。 |
 | GET | `/api/tasks/{id}` | 查询任务。 |
 | POST | `/api/tasks/{id}/interrupt` | 向运行中的任务发送 Ctrl-C。 |
 | GET | `/api/tasks/{id}/output` | 按字节偏移读取输出。 |
@@ -67,7 +69,7 @@ Authorization: Bearer <服务访问令牌>
 `GET /healthz`（仅 GET）：
 
 ```json
-{ "status": "ok", "version": "0.5.1" }
+{ "status": "ok", "version": "0.6.0" }
 ```
 
 其他方法返回 `405 method_not_allowed`。
@@ -79,7 +81,7 @@ Authorization: Bearer <服务访问令牌>
   "listen": "127.0.0.1:8080",
   "data_dir": "C:\\Users\\me\\AppData\\Roaming\\agent-ssh-proxy",
   "max_terminals_per_host": 10,
-  "version": "0.5.1",
+  "version": "0.6.0",
   "mcp_endpoint": "/mcp",
   "idle_timeout_minutes": 10,
   "task_output_limit_mib": 100
@@ -293,6 +295,21 @@ Terminal 对象：
 
 状态为 `starting`、`idle`、`running`、`disconnected`、`closed` 之一。`current_task_id` 仅在有当前任务时出现，`last_error` 仅在终端有错误信息时出现。列表返回数据库中的终端，并用内存中的实时状态覆盖仍存活的终端；已关闭的历史终端也会列出。
 
+### 列出终端（游标分页）
+
+```text
+GET /api/terminals?scope=all&limit=100&before=<终端ID>
+```
+
+- `scope` 可选，取值为 `all`（默认，不过滤）、`open`（`status` 不为 `closed`）、`closed`（`status` 为 `closed`）；其它值返回 `400 invalid_scope`。
+- `limit` 默认 100，必须为正整数（非法返回 `400 invalid_limit`），上限 500，超过按 500 截断。
+- 结果按 `created_at DESC, id DESC` 排序（最新在前），直接返回 Terminal 数组。
+- `before` 可选，值为上一页最后一条终端的 `id`；服务端校验该终端存在，不存在返回 `400 invalid_cursor`。返回排序上严格位于该终端之后（更旧）的终端，并继续应用 `scope`；游标终端本身无需匹配 `scope`。
+
+### 查询单个终端
+
+`GET /api/terminals/{id}` 返回 Terminal 对象（与列表一致，叠加内存中的实时状态）；终端不存在返回 `404 not_found`。
+
 删除终端：先写入 `exit`，最多等待 3 秒，再强制关闭连接；仅存在于数据库中的已断开终端直接标记为 `closed`。成功返回 `204`。关闭时仍未收到完成标记的当前任务记为 `cancelled`；已经收到 END 的任务保留真实结果。
 
 ## 任务
@@ -300,12 +317,33 @@ Terminal 对象：
 ### 列出任务
 
 ```text
-GET /api/tasks?host_id=<id>&terminal_id=<id>&status=<status>&limit=500
+GET /api/tasks?host_id=<id>&terminal_id=<id>&status=<status>&limit=500&before=<任务ID>
 ```
 
-- 过滤条件都可省略。
-- `limit` 默认 500，必须为正整数；结果按 `created_at DESC, id DESC` 排序。
-- 返回 Task 数组。
+- 过滤条件 `host_id`、`terminal_id`、`status` 都可省略。
+- `limit` 默认 500，必须为正整数（非法返回 `400 invalid_limit`），上限 1000，超过按 1000 截断。
+- 结果按 `created_at DESC, id DESC` 排序，返回 Task 数组。
+- `before` 可选，值为上一页最后一条任务的 `id`；服务端校验该任务存在，不存在返回 `400 invalid_cursor`。返回排序上严格位于该任务之后（更旧）的任务，并继续应用筛选条件；游标任务本身无需匹配当前筛选条件。页面大小仍是 `limit`，调用方以「当前页为空」判断已到末尾。
+
+### 任务统计
+
+```text
+GET /api/tasks/summary
+```
+
+返回轻量统计对象（不拉取任务列表）：
+
+```json
+{
+  "active": 2,
+  "awaiting_approval": 1,
+  "abnormal_24h": 3
+}
+```
+
+- `active`：`status` 属于 `queued`、`evaluating`、`awaiting_approval`、`running` 的任务总数。
+- `awaiting_approval`：`status` 为 `awaiting_approval` 的任务总数。
+- `abnormal_24h`：`status` 属于 `failed`、`rejected`、`unknown` 且 `created_at` 不早于当前 UTC 时间减 24 小时的任务数。
 
 ### 提交任务
 
@@ -386,11 +424,12 @@ GET /api/tasks/{id}/output?offset=0&limit=65536
 ## 审计
 
 ```text
-GET /api/audit?limit=100&host_id=<id>
+GET /api/audit?limit=100&host_id=<id>&before_id=<审计ID>
 ```
 
 - `limit` 默认 100，最大 1000，必须为正整数。
 - `host_id` 可选。
+- `before_id` 可选，必须为正整数（非法返回 `400 invalid_cursor`）；只返回 `id` 小于该值的记录，`host_id` 筛选继续生效。
 - 返回 AuditEntry 数组，按 `id DESC`（最新在前）排序。
 
 AuditEntry：
@@ -533,7 +572,9 @@ data: {"reason":"last_event_id_stale"}
 | 400 | `invalid_credential` / `invalid_credential_type` | 凭据名称或秘密缺失、类型非法、修改类型未提交新秘密；Profile 引用不存在的凭据。 |
 | 400 | `invalid_profile` / `invalid_terminal` / `invalid_task` | Profile 必填字段缺失，或创建终端时引用的 Profile 不存在；`invalid_terminal` 对应 `profile_id` 缺失；`invalid_task` 对应 `terminal_id` 缺失。 |
 | 400 | `invalid_command` | 命令缺失或为空白（REST 与 MCP 一致）。 |
-| 400 | `invalid_limit` / `invalid_offset` | 分页参数非法。 |
+| 400 | `invalid_limit` / `invalid_offset` | 分页参数非法（`limit` 不是正整数或偏移为负）。 |
+| 400 | `invalid_cursor` | 游标非法：`GET /api/tasks?before=` 或 `GET /api/terminals?before=` 指向不存在的资源，或 `GET /api/audit?before_id=` 不是正整数。 |
+| 400 | `invalid_scope` | `GET /api/terminals` 的 `scope` 不是 `all`、`open` 或 `closed`。 |
 | 400 | `invalid_settings` | 设置字段类型错误或越界，或未提供任何可修改的设置字段。 |
 | 400 | `invalid_autostart` | `PUT /api/autostart` 缺少 `enabled` 字段或值为 `null`。 |
 | 400 | `autostart_unsupported` | 当前环境或进程不支持登录自启动。 |

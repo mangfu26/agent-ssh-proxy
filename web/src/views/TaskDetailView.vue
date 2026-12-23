@@ -70,23 +70,31 @@ async function load(silent = false) {
   const epochAtStart = eventEpoch
   const requestedId = taskId.value
   try {
-    const [taskResult, hostResult, terminalResult] = await Promise.allSettled([
+    const [taskResult, hostResult] = await Promise.allSettled([
       api.getTask(requestedId),
       api.listHosts(),
-      api.listTerminals(),
     ])
     if (taskId.value !== requestedId) {
       pendingReload = true
       return
     }
     if (taskResult.status === 'fulfilled') {
-      task.value = taskResult.value
+      const loadedTask = taskResult.value
+      task.value = loadedTask
       notFound.value = false
       if (hostResult.status === 'fulfilled') {
-        host.value = hostResult.value.find((item) => item.id === taskResult.value.host_id) ?? null
+        host.value = hostResult.value.find((item) => item.id === loadedTask.host_id) ?? null
       }
-      if (terminalResult.status === 'fulfilled') {
-        terminal.value = terminalResult.value.find((item) => item.id === taskResult.value.terminal_id) ?? null
+      terminal.value = null
+      try {
+        const loadedTerminal = await api.getTerminal(loadedTask.terminal_id)
+        if (taskId.value === requestedId && task.value?.id === loadedTask.id) {
+          terminal.value = loadedTerminal
+        }
+      } catch {
+        if (taskId.value === requestedId && task.value?.id === loadedTask.id) {
+          terminal.value = null
+        }
       }
     } else {
       const reason = taskResult.reason

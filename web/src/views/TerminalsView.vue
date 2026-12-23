@@ -34,6 +34,11 @@ import { useResync, useStreamEvent } from '../lib/realtime'
 const route = useRoute()
 const router = useRouter()
 
+const TERMINAL_PAGE_SIZE = 100
+const OPEN_TERMINAL_LIMIT = 500
+const TASK_PAGE_SIZE = 50
+const TASK_CAP = 500
+
 const terminals = ref<Terminal[]>([])
 const hosts = ref<Host[]>([])
 const profiles = ref<Profile[]>([])
@@ -41,11 +46,16 @@ const loading = ref(true)
 const listRefreshing = ref(false)
 const listError = ref('')
 const showClosed = ref(false)
+const closedHasMore = ref(false)
+const closedLoadingMore = ref(false)
+const closedCursor = ref<string | null>(null)
 
 const selectedId = ref<string | null>(null)
 const tasks = ref<Task[]>([])
 const tasksLoading = ref(false)
 const tasksError = ref('')
+const taskHasMore = ref(false)
+const tasksLoadingMore = ref(false)
 const viewTaskId = ref<string | null>(null)
 
 const command = ref('')
@@ -106,6 +116,13 @@ const submitBlockReason = computed(() => {
 const activeCount = computed(
   () => terminals.value.filter((terminal) => terminal.status !== 'closed').length,
 )
+const closedCount = computed(
+  () => terminals.value.filter((terminal) => terminal.status === 'closed').length,
+)
+const closedFootLabel = computed(() => {
+  const loaded = `已加载 ${closedCount.value} 个已关闭终端`
+  return closedHasMore.value ? `${loaded} · 每页 ${TERMINAL_PAGE_SIZE} 个` : `${loaded} · 已全部加载`
+})
 
 function hostOf(terminal: Terminal | null): Host | null {
   if (!terminal) return null
@@ -139,6 +156,14 @@ function byCreatedAsc<T extends { id: string; created_at: string }>(a: T, b: T):
   return a.id.localeCompare(b.id)
 }
 
+function mergeTerminals(...lists: Terminal[][]): Terminal[] {
+  const map = new Map<string, Terminal>()
+  for (const list of lists) {
+    for (const terminal of list) map.set(terminal.id, terminal)
+  }
+  return [...map.values()]
+}
+
 function sortTasksNewest(list: Task[]): Task[] {
   return [...list].sort((a, b) => {
     const diff = new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
@@ -160,9 +185,14 @@ function normalizeSelection(): void {
 
 let listEpoch = 0
 let pendingListReload = false
+let listPageEpoch = 0
+let closedLoadMoreSeq = 0
 let taskEpoch = 0
 let pendingTasksReload = false
 let tasksRequestSeq = 0
+let tasksPageEpoch = 0
+let tasksLoadMoreSeq = 0
+let tasksCursor: string | null = null
 
 async function loadLists(silent = false) {
   if (listRefreshing.value) {
@@ -170,20 +200,35 @@ async function loadLists(silent = false) {
     return
   }
   listRefreshing.value = true
+  listPageEpoch += 1
+  closedLoadMoreSeq += 1
+  closedLoadingMore.value = false
   if (!silent) loading.value = true
   listError.value = ''
   const epochAtStart = listEpoch
-  const results = await Promise.allSettled([
-    api.listTerminals(),
+  const requests: [
+    Promise<Terminal[]>,
+    Promise<Terminal[] | null>,
+    Promise<Host[]>,
+    Promise<Profile[]>,
+  ] = [
+    api.listTerminals({ scope: 'open', limit: OPEN_TERMINAL_LIMIT }),
+    showClosed.value
+      ? api.listTerminals({ scope: 'closed', limit: TERMINAL_PAGE_SIZE })
+      : Promise.resolve(null),
     api.listHosts(),
     api.listProfiles(),
-  ])
-  const [t, h, p] = results
+  ]
+  const results = await Promise.allSettled(requests)
+  const [t, c, h, p] = results
   if (t.status === 'fulfilled') {
-    const allTerminals = t.value
-    terminals.value = showClosed.value
-      ? allTerminals
-      : allTerminals.filter((terminal) => terminal.status !== 'closed')
+    const closedList = c.status === 'fulfilled' && c.value ? c.value : []
+    terminals.value = mergeTerminals(t.value, closedList)
+    closedHasMore.value =
+      c.status === 'fulfilled' && c.value !== null && c.value.length === TERMINAL_PAGE_SIZE
+    closedCursor.value =
+      closedList.length > 0 ? ([...closedList].sort(byCreatedAsc)[0]?.id ?? null) : null
+    if (c.status === 'rejected') listError.value = errorMessage(c.reason)
     normalizeSelection()
   } else {
     listError.value = errorMessage(t.reason)
@@ -199,12 +244,56 @@ async function loadLists(silent = false) {
   }
 }
 
+async function loadMoreClosed(): Promise<void> {
+  if (
+    closedLoadingMore.value ||
+    listRefreshing.value ||
+    !showClosed.value ||
+    !closedHasMore.value
+  ) {
+    return
+  }
+  const cursor = closedCursor.value
+  if (!cursor) {
+    closedHasMore.value = false
+    return
+  }
+  const seq = ++closedLoadMoreSeq
+  const epochAtStart = listPageEpoch
+  closedLoadingMore.value = true
+  try {
+    const page = await api.listTerminals({
+      scope: 'closed',
+      limit: TERMINAL_PAGE_SIZE,
+      before: cursor,
+    })
+    if (seq !== closedLoadMoreSeq || epochAtStart !== listPageEpoch || !showClosed.value) return
+    terminals.value = mergeTerminals(terminals.value, page)
+    if (page.length > 0) {
+      closedCursor.value = [...page].sort(byCreatedAsc)[0]?.id ?? cursor
+    }
+    closedHasMore.value = page.length === TERMINAL_PAGE_SIZE
+    normalizeSelection()
+  } catch (err) {
+    if (seq === closedLoadMoreSeq && epochAtStart === listPageEpoch && showClosed.value) {
+      toast.error('加载更早的已关闭终端失败', errorMessage(err))
+    }
+  } finally {
+    if (seq === closedLoadMoreSeq) closedLoadingMore.value = false
+  }
+}
+
 async function loadTasks(silent = false) {
   const terminalId = selectedId.value
+  tasksPageEpoch += 1
+  tasksLoadMoreSeq += 1
+  tasksLoadingMore.value = false
   if (!terminalId) {
     tasks.value = []
     viewTaskId.value = null
     tasksError.value = ''
+    taskHasMore.value = false
+    tasksCursor = null
     return
   }
   const seq = ++tasksRequestSeq
@@ -212,9 +301,12 @@ async function loadTasks(silent = false) {
   if (!silent) tasksError.value = ''
   const epochAtStart = taskEpoch
   try {
-    const list = await api.listTasks({ terminal_id: terminalId })
+    const list = await api.listTasks({ terminal_id: terminalId, limit: TASK_PAGE_SIZE })
     if (seq !== tasksRequestSeq || selectedId.value !== terminalId) return
-    tasks.value = sortTasksNewest(list).slice(0, 500)
+    const sorted = sortTasksNewest(list)
+    tasks.value = sorted
+    tasksCursor = sorted.length > 0 ? (sorted[sorted.length - 1]?.id ?? null) : null
+    taskHasMore.value = list.length === TASK_PAGE_SIZE
     tasksError.value = ''
     if (!viewTaskId.value || !tasks.value.some((task) => task.id === viewTaskId.value)) {
       const current = selected.value?.current_task_id ?? null
@@ -236,6 +328,53 @@ async function loadTasks(silent = false) {
         if (selectedId.value) void loadTasks(true)
       }
     }
+  }
+}
+
+async function loadMoreTasks(): Promise<void> {
+  const terminalId = selectedId.value
+  if (!terminalId || tasksLoadingMore.value || tasksLoading.value || !taskHasMore.value) return
+  const cursor = tasksCursor
+  if (!cursor) {
+    taskHasMore.value = false
+    return
+  }
+  const seq = ++tasksLoadMoreSeq
+  const epochAtStart = tasksPageEpoch
+  tasksLoadingMore.value = true
+  try {
+    const page = await api.listTasks({
+      terminal_id: terminalId,
+      limit: TASK_PAGE_SIZE,
+      before: cursor,
+    })
+    if (
+      seq !== tasksLoadMoreSeq ||
+      epochAtStart !== tasksPageEpoch ||
+      selectedId.value !== terminalId
+    ) {
+      return
+    }
+    const sortedPage = sortTasksNewest(page)
+    if (sortedPage.length > 0) {
+      tasksCursor = sortedPage[sortedPage.length - 1]?.id ?? cursor
+    }
+    const merged = new Map(tasks.value.map((task) => [task.id, task]))
+    for (const task of page) {
+      if (!merged.has(task.id)) merged.set(task.id, task)
+    }
+    tasks.value = sortTasksNewest([...merged.values()])
+    taskHasMore.value = page.length === TASK_PAGE_SIZE
+  } catch (err) {
+    if (
+      seq === tasksLoadMoreSeq &&
+      epochAtStart === tasksPageEpoch &&
+      selectedId.value === terminalId
+    ) {
+      toast.error('加载更早任务失败', errorMessage(err))
+    }
+  } finally {
+    if (seq === tasksLoadMoreSeq) tasksLoadingMore.value = false
   }
 }
 
@@ -378,15 +517,26 @@ async function toggleShowClosed() {
 }
 
 async function selectFromQuery(id: string): Promise<boolean> {
-  if (!terminals.value.some((terminal) => terminal.id === id) && !showClosed.value) {
-    showClosed.value = true
-    await loadLists(true)
-  }
   if (terminals.value.some((terminal) => terminal.id === id)) {
     if (selectedId.value !== id) selectedId.value = id
     return true
   }
-  return false
+  let fetched: Terminal
+  try {
+    fetched = await api.getTerminal(id)
+  } catch {
+    return false
+  }
+  if (fetched.status === 'closed' && !showClosed.value) {
+    showClosed.value = true
+    await loadLists(true)
+  }
+  if (!terminals.value.some((terminal) => terminal.id === fetched.id)) {
+    terminals.value = mergeTerminals(terminals.value, [fetched])
+  }
+  normalizeSelection()
+  if (selectedId.value !== id) selectedId.value = id
+  return true
 }
 
 watch(selectedId, (value) => {
@@ -427,15 +577,23 @@ function clearSelected(): void {
 }
 
 function upsertTerminal(terminal: Terminal): void {
-  if (!showClosed.value && terminal.status === 'closed') {
-    if (terminals.value.some((item) => item.id === terminal.id)) {
-      terminals.value = terminals.value.filter((item) => item.id !== terminal.id)
-      if (selectedId.value === terminal.id) clearSelected()
+  const index = terminals.value.findIndex((item) => item.id === terminal.id)
+  if (terminal.status === 'closed') {
+    if (!showClosed.value) {
+      if (index >= 0) {
+        terminals.value = terminals.value.filter((item) => item.id !== terminal.id)
+        if (selectedId.value === terminal.id) clearSelected()
+      }
+      normalizeSelection()
+      return
     }
+    if (index < 0) return
+    const next = [...terminals.value]
+    next[index] = terminal
+    terminals.value = next
     normalizeSelection()
     return
   }
-  const index = terminals.value.findIndex((item) => item.id === terminal.id)
   if (index >= 0) {
     const next = [...terminals.value]
     next[index] = terminal
@@ -449,10 +607,18 @@ function upsertTerminal(terminal: Terminal): void {
 function upsertTaskForSelected(task: Task): void {
   if (!selectedId.value || task.terminal_id !== selectedId.value) return
   taskEpoch += 1
-  tasks.value = sortTasksNewest([
+  const merged = sortTasksNewest([
     ...tasks.value.filter((item) => item.id !== task.id),
     task,
-  ]).slice(0, 500)
+  ])
+  if (merged.length > TASK_CAP) {
+    const kept = merged.slice(0, TASK_CAP)
+    tasksCursor = kept[kept.length - 1]?.id ?? tasksCursor
+    taskHasMore.value = true
+    tasks.value = kept
+  } else {
+    tasks.value = merged
+  }
   if (!viewTaskId.value || !tasks.value.some((item) => item.id === viewTaskId.value)) {
     const current = selected.value?.current_task_id ?? null
     viewTaskId.value =
@@ -597,6 +763,20 @@ onMounted(async () => {
             </button>
           </li>
         </ul>
+        <div v-if="showClosed" class="terminal-list-foot">
+          <span>{{ closedFootLabel }}</span>
+          <button
+            v-if="closedHasMore"
+            type="button"
+            class="btn btn-ghost btn-xs"
+            :disabled="closedLoadingMore || listRefreshing"
+            @click="loadMoreClosed"
+          >
+            <Loader2 v-if="closedLoadingMore" :size="11" class="spin" />
+            <History v-else :size="11" />
+            {{ closedLoadingMore ? '加载中…' : '加载更早的已关闭终端' }}
+          </button>
+        </div>
       </aside>
 
       <section v-if="!selected" class="card workspace-empty">
@@ -756,6 +936,21 @@ onMounted(async () => {
               </div>
             </button>
           </div>
+
+          <div v-if="sortedTasks.length > 0" class="history-foot">
+            <span>已加载 {{ tasks.length }} 条 · 每页 {{ TASK_PAGE_SIZE }} 条</span>
+            <button
+              v-if="taskHasMore"
+              type="button"
+              class="btn btn-ghost btn-xs"
+              :disabled="tasksLoadingMore || tasksLoading"
+              @click="loadMoreTasks"
+            >
+              <Loader2 v-if="tasksLoadingMore" :size="11" class="spin" />
+              <History v-else :size="11" />
+              {{ tasksLoadingMore ? '加载中…' : '加载更早任务' }}
+            </button>
+          </div>
         </div>
 
         <div class="card output-card">
@@ -858,7 +1053,21 @@ onMounted(async () => {
   list-style: none;
   margin: 0;
   padding: 5px;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+}
+.terminal-list-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-top: 1px solid var(--line-1);
+  font-size: 10.5px;
+  color: var(--text-3);
 }
 .terminal-item {
   width: 100%;
@@ -1067,6 +1276,17 @@ onMounted(async () => {
 }
 .history-empty p {
   margin: 0;
+}
+.history-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 12px 8px;
+  border-top: 1px solid var(--line-1);
+  font-size: 10.5px;
+  color: var(--text-3);
 }
 
 .task-list {

@@ -16,7 +16,16 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	entries, err := s.store.ListAudit(r.Context(), limit, q.Get("host_id"))
+	var beforeID int64
+	if raw := q.Get("before_id"); raw != "" {
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || n <= 0 {
+			writeErr(w, http.StatusBadRequest, "invalid_cursor", "before_id must be a positive integer")
+			return
+		}
+		beforeID = n
+	}
+	entries, err := s.store.ListAudit(r.Context(), limit, q.Get("host_id"), beforeID)
 	if err != nil {
 		writeAPIError(w, err)
 		return

@@ -16,7 +16,9 @@ import type {
   Task,
   TaskFilters,
   TaskInput,
+  TaskSummary,
   Terminal,
+  TerminalListOptions,
 } from './types'
 
 export const api = {
@@ -82,8 +84,18 @@ export const api = {
     })
   },
 
-  listTerminals(): Promise<Terminal[]> {
-    return request<Terminal[]>('GET', '/api/terminals')
+  listTerminals(options: TerminalListOptions = {}): Promise<Terminal[]> {
+    return request<Terminal[]>(
+      'GET',
+      `/api/terminals${buildQuery({
+        scope: options.scope,
+        limit: options.limit,
+        before: options.before,
+      })}`,
+    )
+  },
+  getTerminal(id: string): Promise<Terminal> {
+    return request<Terminal>('GET', `/api/terminals/${encodeURIComponent(id)}`)
   },
   createTerminal(input: { profile_id: string; title?: string }): Promise<Terminal> {
     return request<Terminal>('POST', '/api/terminals', input)
@@ -99,8 +111,13 @@ export const api = {
         terminal_id: filters.terminal_id,
         host_id: filters.host_id,
         status: filters.status,
+        limit: filters.limit,
+        before: filters.before,
       })}`,
     )
+  },
+  taskSummary(): Promise<TaskSummary> {
+    return request<TaskSummary>('GET', '/api/tasks/summary')
   },
   getTask(id: string): Promise<Task> {
     return request<Task>('GET', `/api/tasks/${encodeURIComponent(id)}`)
@@ -118,10 +135,10 @@ export const api = {
     )
   },
 
-  listAudit(limit = 100, hostId?: string): Promise<AuditEntry[]> {
+  listAudit(limit = 100, hostId?: string, beforeId?: number): Promise<AuditEntry[]> {
     return request<AuditEntry[]>(
       'GET',
-      `/api/audit${buildQuery({ limit, host_id: hostId })}`,
+      `/api/audit${buildQuery({ limit, host_id: hostId, before_id: beforeId })}`,
     )
   },
 }

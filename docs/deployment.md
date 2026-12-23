@@ -47,11 +47,11 @@ bash scripts/build.sh --skip-frontend
 指定版本号（写入启动横幅与 `/healthz`，发版流水线使用）：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -AllPlatforms -SkipFrontend -Version 0.5.1
+powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -AllPlatforms -SkipFrontend -Version 0.6.0
 ```
 
 ```bash
-bash scripts/build.sh --all --skip-frontend --version 0.5.1
+bash scripts/build.sh --all --skip-frontend --version 0.6.0
 ```
 
 不传 `-Version` / `--version` 时，构建直接使用 `internal/core/types.go` 中的 `core.Version`；传入时在 ldflags `-s -w` 之后追加 `-X agent-ssh-proxy/internal/core.Version=<版本>` 覆盖该值。`core.Version` 必须保持为包级 `var`（linker 的 `-X` 只作用于变量）。
@@ -79,11 +79,11 @@ bash scripts/build.sh --all --skip-frontend --version 0.5.1
 
 1. **bump 版本并写发版说明**：把 `internal/core/types.go` 的 `core.Version` 改成新版本（不带 `v` 前缀），并在 [CHANGELOG.md](../CHANGELOG.md) 增加 `## [<版本>] - <日期>` 段落。
 2. **合入 main**：把上述改动提交并合入 `main`。
-3. **打 tag 并推送**：tag 名为 `v<版本>`（如 `v0.5.1`），指向 `main` 上包含该版本改动的提交：
+3. **打 tag 并推送**：tag 名为 `v<版本>`（如 `v0.6.0`），指向 `main` 上包含该版本改动的提交：
 
    ```bash
-   git tag v0.5.1
-   git push origin v0.5.1
+   git tag v0.6.0
+   git push origin v0.6.0
    ```
 
 4. **CI 校验**（任一失败都不会创建 Release）：

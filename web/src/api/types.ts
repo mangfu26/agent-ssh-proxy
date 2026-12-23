@@ -52,6 +52,14 @@ export interface ProfileInput {
 
 export type TerminalStatus = 'starting' | 'idle' | 'running' | 'disconnected' | 'closed'
 
+export type TerminalScope = 'all' | 'open' | 'closed'
+
+export interface TerminalListOptions {
+  scope?: TerminalScope
+  limit?: number
+  before?: string
+}
+
 export interface Terminal {
   id: string
   host_id: string
@@ -92,6 +100,12 @@ export interface Task {
   error?: string | null
   /** Set by the server when only the tail of the raw output was kept. */
   output_truncated?: boolean
+}
+
+export interface TaskSummary {
+  active: number
+  awaiting_approval: number
+  abnormal_24h: number
 }
 
 export interface TaskInput {
@@ -165,4 +179,6 @@ export interface TaskFilters {
   terminal_id?: string
   host_id?: string
   status?: string
+  limit?: number
+  before?: string
 }

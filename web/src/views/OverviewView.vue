@@ -18,7 +18,7 @@ import EmptyState from '../components/EmptyState.vue'
 import ErrorNote from '../components/ErrorNote.vue'
 import LoadingBlock from '../components/LoadingBlock.vue'
 import { api } from '../api/endpoints'
-import type { Credential, Host, Task, Terminal } from '../api/types'
+import type { Credential, Host, Task, TaskSummary, Terminal } from '../api/types'
 import { errorMessage, toast } from '../lib/toast'
 import { isTaskActive } from '../lib/status'
 import { shortId, relativeTime, formatDateTime } from '../lib/format'
@@ -28,6 +28,7 @@ const hosts = ref<Host[]>([])
 const terminals = ref<Terminal[]>([])
 const tasks = ref<Task[]>([])
 const credentials = ref<Credential[]>([])
+const summary = ref<TaskSummary>({ active: 0, awaiting_approval: 0, abnormal_24h: 0 })
 const loading = ref(true)
 const refreshing = ref(false)
 const loadError = ref('')
@@ -35,29 +36,16 @@ const lastUpdated = ref<Date | null>(null)
 
 const loaded = ref(false)
 
+const RECENT_TASK_LIMIT = 7
+const OPEN_TERMINAL_LIMIT = 500
+
 const hostMap = computed(() => new Map(hosts.value.map((h) => [h.id, h])))
 const terminalMap = computed(() => new Map(terminals.value.map((t) => [t.id, t])))
 
 const activeTerminals = computed(() =>
   terminals.value.filter((t) => t.status === 'starting' || t.status === 'idle' || t.status === 'running'),
 )
-const runningTasks = computed(() => tasks.value.filter((t) => isTaskActive(t.status)))
-const recentTasks = computed(() =>
-  [...tasks.value]
-    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-    .slice(0, 7),
-)
-const abnormalTasks = computed(() => {
-  const cutoff = Date.now() - 24 * 3600 * 1000
-  return tasks.value.filter(
-    (t) =>
-      ['failed', 'rejected', 'unknown'].includes(t.status) &&
-      new Date(t.created_at).getTime() >= cutoff,
-  ).length
-})
-const pendingApproval = computed(
-  () => tasks.value.filter((t) => t.status === 'awaiting_approval').length,
-)
+const recentTasks = computed(() => sortTasksNewest(tasks.value).slice(0, RECENT_TASK_LIMIT))
 
 const stats = computed(() => [
   {
@@ -70,23 +58,26 @@ const stats = computed(() => [
   {
     label: '活跃终端',
     value: activeTerminals.value.length,
-    hint: `${terminals.value.length} 个终端记录`,
+    hint: `${terminals.value.length} 个未关闭终端`,
     to: '/terminals',
     tone: 'ok',
   },
   {
     label: '进行中任务',
-    value: runningTasks.value.length,
-    hint: pendingApproval.value > 0 ? `${pendingApproval.value} 个等待审批` : '含排队与执行中',
+    value: summary.value.active,
+    hint:
+      summary.value.awaiting_approval > 0
+        ? `${summary.value.awaiting_approval} 个等待审批`
+        : '含排队与执行中',
     to: '/tasks',
     tone: 'accent',
   },
   {
     label: '24h 异常任务',
-    value: abnormalTasks.value,
-    hint: abnormalTasks.value > 0 ? '点击查看任务记录' : '运行平稳',
+    value: summary.value.abnormal_24h,
+    hint: summary.value.abnormal_24h > 0 ? '点击查看任务记录' : '运行平稳',
     to: '/tasks',
-    tone: abnormalTasks.value > 0 ? 'danger' : 'ok',
+    tone: summary.value.abnormal_24h > 0 ? 'danger' : 'ok',
   },
 ])
 
@@ -133,6 +124,10 @@ function upsertCredential(credential: Credential): void {
 }
 
 function upsertTerminal(terminal: Terminal): void {
+  if (terminal.status === 'closed') {
+    terminals.value = terminals.value.filter((item) => item.id !== terminal.id)
+    return
+  }
   const next = terminals.value.filter((item) => item.id !== terminal.id)
   next.push(terminal)
   terminals.value = next.sort(byCreatedAsc)
@@ -141,7 +136,29 @@ function upsertTerminal(terminal: Terminal): void {
 function upsertTask(task: Task): void {
   const next = tasks.value.filter((item) => item.id !== task.id)
   next.push(task)
-  tasks.value = sortTasksNewest(next).slice(0, 500)
+  tasks.value = sortTasksNewest(next).slice(0, RECENT_TASK_LIMIT)
+}
+
+let summaryRefreshing = false
+let summaryPending = false
+async function refreshSummary(): Promise<void> {
+  if (summaryRefreshing) {
+    summaryPending = true
+    return
+  }
+  summaryRefreshing = true
+  try {
+    do {
+      summaryPending = false
+      try {
+        summary.value = await api.taskSummary()
+      } catch {
+        /* 保留上次统计值，等待下一次事件或手动刷新。 */
+      }
+    } while (summaryPending)
+  } finally {
+    summaryRefreshing = false
+  }
 }
 
 let eventEpoch = 0
@@ -161,15 +178,17 @@ async function load(silent = false) {
   const epochAtStart = eventEpoch
   const results = await Promise.allSettled([
     api.listHosts(),
-    api.listTerminals(),
-    api.listTasks(),
+    api.listTerminals({ scope: 'open', limit: OPEN_TERMINAL_LIMIT }),
+    api.listTasks({ limit: RECENT_TASK_LIMIT }),
     api.listCredentials(),
+    api.taskSummary(),
   ])
-  const [h, t, k, c] = results
+  const [h, t, k, c, s] = results
   if (h.status === 'fulfilled') hosts.value = h.value
   if (t.status === 'fulfilled') terminals.value = t.value
-  if (k.status === 'fulfilled') tasks.value = k.value
+  if (k.status === 'fulfilled') tasks.value = sortTasksNewest(k.value).slice(0, RECENT_TASK_LIMIT)
   if (c.status === 'fulfilled') credentials.value = c.value
+  if (s.status === 'fulfilled') summary.value = s.value
 
   const failures = results.filter((r) => r.status === 'rejected')
   if (failures.length === results.length) {
@@ -212,13 +231,12 @@ useStreamEvent<Terminal>(['terminal.created', 'terminal.updated'], (terminal) =>
 })
 useStreamEvent<{ id: string }>('terminal.deleted', (payload) => {
   markEvent()
-  terminals.value = terminals.value.map((terminal) =>
-    terminal.id === payload.id ? { ...terminal, status: 'closed' as const } : terminal,
-  )
+  terminals.value = terminals.value.filter((terminal) => terminal.id !== payload.id)
 })
 useStreamEvent<Task>(['task.created', 'task.updated'], (task) => {
   markEvent()
   upsertTask(task)
+  void refreshSummary()
 })
 useResync(() => {
   void load(true)

@@ -51,7 +51,11 @@ MCP 端点挂在 HTTP 层之下，复用同一套 Bearer 令牌与同源检查�
 管理台（`web/`）的数据流：
 
 - 页面进入、筛选变化与手动刷新通过 REST 拉取快照；写操作仍走 REST，成功后由服务端事件回推。
-- 登录后只建立一条 `GET /api/events` 连接（`fetch` + `ReadableStream`，Bearer 令牌与 `Last-Event-ID` 放在请求头，不使用 `EventSource`）；各页面按事件类型把 payload 合并进本地列表与详情状态，删除事件按 `id` 移除或改为 `closed`。
+- 历史列表使用只读游标分页（`limit` + `before` / `before_id`）：首屏页大小为任务 50 条、审计 50/100/200 条（默认 100）、终端 open 最多 500 条与 closed 100 条、本终端任务 50 条、概览近期任务 7 条；返回条数达到页大小即可能还有更旧记录。存在更旧记录时由卡片/面板底部的显式「加载更多」按钮请求更旧页并追加去重排序，不使用无限滚动；首屏、筛选变化、手动刷新与 `resync` 重置到第一页，主动加载更多不截断已有结果。
+- 概览只并行读取 `listHosts`、open 终端（`scope=open&limit=500`）、近期任务（`limit=7`）、`listCredentials` 与 `GET /api/tasks/summary`；统计卡使用 `active`、`awaiting_approval`、`abnormal_24h`，活跃终端按 open 终端中 `starting`/`idle`/`running` 计数。任务事件到达时只保留最新 7 条并合并式刷新 `taskSummary`（in-flight 请求去重，不轮询），终端事件只维护 open 集合。
+- 任务页首屏并行读取任务第一页（`limit=50`）、主机、open/closed 终端（500/100）与 `GET /api/tasks/summary`；工具栏「进行中」计数胶囊使用 summary 的全局 `active`，summary 未加载或请求失败时回退按已加载任务本地统计；任务 SSE 事件到达时合并式刷新 summary（in-flight 请求去重，不轮询）。
+- 终端页按 scope 分开加载 open 与 closed（只有勾选「显示已关闭」才请求 closed 首页），单终端定位 `/terminals?select=<id>` 找不到时调用 `GET /api/terminals/{id}` 并按需合并选中，不回退拉取全量；任务页的终端名称查询同样以 open 500 与 closed 100 合并。任务页与审计页的文本搜索只过滤已加载记录，服务端筛选参数仍参与分页查询。
+- 登录后只建立一条 `GET /api/events` 连接（`fetch` + `ReadableStream`，Bearer 令牌与 `Last-Event-ID` 放在请求头，不使用 `EventSource`）；各页面按事件类型把 payload 合并进本地列表与详情状态，删除事件按 `id` 移除或改为 `closed`。SSE 合并受本地内存上限约束（任务列表与单终端任务 500 条、审计 1000 条）；达到上限丢弃已加载旧记录时把 `hasMore` 置回 true，未加载的旧已关闭终端不加入分页集合。
 - 连接断开按指数退避自动重连；服务端补发缓冲事件或发 `resync`。前端收到 `resync`（或重连成功但没有事件游标可续传）时重新拉取当前页面相关的 REST 快照，再继续应用后续事件；事件与加载并发时以重新拉取收敛。
 - 任务输出由 `task.output` 按字节偏移增量追加；本地游标与事件 `offset` 不连续（缺口/重叠）或收到 `resync`、任务终态时，用 REST 从本地游标补读。`OutputViewer` 保留最近 600K 字符的显示窗口，下载与分页仍走 REST，分页预算耗尽时用自续读队列完成剩余读取。
 - 连接状态（连接中、已连接、重连中、离线）驱动顶栏与侧栏提示；`/healthz` 只在启动和每次重连成功时调用以刷新版本信息。
@@ -139,7 +143,7 @@ Evaluate(ctx, PolicyRequest) (PolicyDecision, reason string, err error)
 - 数据目录默认是系统标准配置目录下的 `agent-ssh-proxy`（Go `os.UserConfigDir`），以 `0700` 创建，可用 `--data-dir` 覆盖；分平台路径见 [deployment.md](deployment.md)。
 - 凭据秘密使用 AES-256-GCM 加密后存入数据库；主密钥位于数据目录的 `master.key`。
 - 任务原始输出位于数据目录的 `output/<task-id>.log`，任务行在创建时即记录该路径，`rejected`、`awaiting_approval` 和失败的任务同样如此；输出文件只在策略允许执行时创建，未执行的任务没有输出文件。
-- 任务与输出目前没有自动清理或全局配额；删除配置不会删除历史任务、输出和审计。
+- 任务、终端、输出与审计历史没有自动清理或全局配额；游标分页（`limit` + `before` / `before_id`）只限制单次读取范围，不删除或归档历史记录；删除配置不会删除历史任务、输出和审计。
 
 数据目录、备份与迁移要求见 [deployment.md](deployment.md)。
 

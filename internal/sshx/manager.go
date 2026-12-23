@@ -509,6 +509,20 @@ func (m *Manager) ListTerminals(ctx context.Context) ([]core.Terminal, error) {
 	if err != nil {
 		return nil, err
 	}
+	return m.overlayTerminals(terms), nil
+}
+
+// ListTerminalsPage returns one filtered, paginated page of terminals with
+// live memory state overlaid on the returned rows.
+func (m *Manager) ListTerminalsPage(ctx context.Context, f store.TerminalFilter) ([]core.Terminal, error) {
+	terms, err := m.store.ListTerminalsFiltered(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	return m.overlayTerminals(terms), nil
+}
+
+func (m *Manager) overlayTerminals(terms []core.Terminal) []core.Terminal {
 	m.mu.Lock()
 	live := make(map[string]*Terminal, len(m.terms))
 	for id, t := range m.terms {
@@ -520,7 +534,7 @@ func (m *Manager) ListTerminals(ctx context.Context) ([]core.Terminal, error) {
 			terms[i] = t.snapshot(terms[i])
 		}
 	}
-	return terms, nil
+	return terms
 }
 
 // GetTerminal returns one terminal with live state where available.

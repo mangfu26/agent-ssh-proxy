@@ -94,6 +94,7 @@ func (s *Store) migrate() error {
 			last_error TEXT NOT NULL DEFAULT ''
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_terminals_host ON terminals(host_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_terminals_created ON terminals(created_at, id)`,
 		`CREATE TABLE IF NOT EXISTS tasks (
 			id TEXT PRIMARY KEY,
 			terminal_id TEXT NOT NULL,
@@ -115,6 +116,8 @@ func (s *Store) migrate() error {
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_tasks_terminal ON tasks(terminal_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_tasks_host ON tasks(host_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at, id)`,
+		`CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_request_id ON tasks(request_id) WHERE request_id != ''`,
 		`CREATE TABLE IF NOT EXISTS audit (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -593,9 +596,50 @@ func (s *Store) GetTerminal(ctx context.Context, id string) (core.Terminal, erro
 	return scanTerminal(row)
 }
 
+// Terminal scopes accepted by TerminalFilter.Scope.
+const (
+	TerminalScopeAll    = "all"
+	TerminalScopeOpen   = "open"
+	TerminalScopeClosed = "closed"
+)
+
+// TerminalFilter selects terminals for the paginated list endpoint.
+// BeforeCreatedAt/BeforeID define an optional cursor: only terminals strictly
+// older than that (created_at, id) pair are returned.
+type TerminalFilter struct {
+	Scope           string
+	Limit           int
+	BeforeCreatedAt string
+	BeforeID        string
+}
+
 func (s *Store) ListTerminals(ctx context.Context) ([]core.Terminal, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, host_id, profile_id, title, status, created_at, last_activity, current_task_id, last_error FROM terminals ORDER BY created_at, id`)
+	return s.ListTerminalsFiltered(ctx, TerminalFilter{})
+}
+
+// ListTerminalsFiltered lists terminals newest first, optionally filtered by
+// scope, limited and starting after a cursor.
+func (s *Store) ListTerminalsFiltered(ctx context.Context, f TerminalFilter) ([]core.Terminal, error) {
+	q := `SELECT id, host_id, profile_id, title, status, created_at, last_activity, current_task_id, last_error FROM terminals WHERE 1=1`
+	args := []any{}
+	switch f.Scope {
+	case TerminalScopeOpen:
+		q += ` AND status != ?`
+		args = append(args, core.TerminalClosed)
+	case TerminalScopeClosed:
+		q += ` AND status = ?`
+		args = append(args, core.TerminalClosed)
+	}
+	if f.BeforeCreatedAt != "" || f.BeforeID != "" {
+		q += ` AND (created_at < ? OR (created_at = ? AND id < ?))`
+		args = append(args, f.BeforeCreatedAt, f.BeforeCreatedAt, f.BeforeID)
+	}
+	q += ` ORDER BY created_at DESC, id DESC`
+	if f.Limit > 0 {
+		q += ` LIMIT ?`
+		args = append(args, f.Limit)
+	}
+	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: list terminals: %w", err)
 	}
@@ -748,12 +792,16 @@ func (s *Store) GetTaskByRequestID(ctx context.Context, requestID string) (core.
 	return scanTask(row)
 }
 
-// TaskFilter selects tasks for the list endpoint.
+// TaskFilter selects tasks for the list endpoint. BeforeCreatedAt/BeforeID
+// define an optional cursor: only tasks strictly older than that
+// (created_at, id) pair are returned.
 type TaskFilter struct {
-	TerminalID string
-	HostID     string
-	Status     string
-	Limit      int
+	TerminalID      string
+	HostID          string
+	Status          string
+	Limit           int
+	BeforeCreatedAt string
+	BeforeID        string
 }
 
 func (s *Store) ListTasks(ctx context.Context, f TaskFilter) ([]core.Task, error) {
@@ -770,6 +818,10 @@ func (s *Store) ListTasks(ctx context.Context, f TaskFilter) ([]core.Task, error
 	if f.Status != "" {
 		q += ` AND status=?`
 		args = append(args, f.Status)
+	}
+	if f.BeforeCreatedAt != "" || f.BeforeID != "" {
+		q += ` AND (created_at < ? OR (created_at = ? AND id < ?))`
+		args = append(args, f.BeforeCreatedAt, f.BeforeCreatedAt, f.BeforeID)
 	}
 	q += ` ORDER BY created_at DESC, id DESC`
 	if f.Limit > 0 {
@@ -830,6 +882,31 @@ func scanTask(row rowScanner) (core.Task, error) {
 	return t, nil
 }
 
+// TaskWindow is the age window used for the abnormal task count in
+// SummarizeTasks.
+const TaskAbnormalWindow = 24 * time.Hour
+
+// SummarizeTasks counts active tasks, tasks awaiting approval and tasks in an
+// abnormal state created within the 24 hours before now.
+func (s *Store) SummarizeTasks(ctx context.Context, now time.Time) (core.TaskSummary, error) {
+	since := core.FormatTime(now.UTC().Add(-TaskAbnormalWindow))
+	var v core.TaskSummary
+	err := s.db.QueryRowContext(ctx,
+		`SELECT
+			COALESCE(SUM(CASE WHEN status IN (?,?,?,?) THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN status=? THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN status IN (?,?,?) AND created_at >= ? THEN 1 ELSE 0 END), 0)
+		 FROM tasks`,
+		core.TaskQueued, core.TaskEvaluating, core.TaskAwaitingApproval, core.TaskRunning,
+		core.TaskAwaitingApproval,
+		core.TaskFailed, core.TaskRejected, core.TaskUnknown, since).
+		Scan(&v.Active, &v.AwaitingApproval, &v.Abnormal24h)
+	if err != nil {
+		return v, fmt.Errorf("store: summarize tasks: %w", err)
+	}
+	return v, nil
+}
+
 // ---------- audit ----------
 
 func (s *Store) AddAudit(ctx context.Context, e *core.AuditEntry) error {
@@ -854,18 +931,22 @@ func (s *Store) AddAudit(ctx context.Context, e *core.AuditEntry) error {
 	return nil
 }
 
-func (s *Store) ListAudit(ctx context.Context, limit int, hostID string) ([]core.AuditEntry, error) {
+func (s *Store) ListAudit(ctx context.Context, limit int, hostID string, beforeID int64) ([]core.AuditEntry, error) {
 	if limit <= 0 {
 		limit = 100
 	}
 	if limit > 1000 {
 		limit = 1000
 	}
-	q := `SELECT id, type, actor_id, host_id, terminal_id, task_id, message, created_at FROM audit`
+	q := `SELECT id, type, actor_id, host_id, terminal_id, task_id, message, created_at FROM audit WHERE 1=1`
 	args := []any{}
 	if hostID != "" {
-		q += ` WHERE host_id=?`
+		q += ` AND host_id=?`
 		args = append(args, hostID)
+	}
+	if beforeID > 0 {
+		q += ` AND id < ?`
+		args = append(args, beforeID)
 	}
 	q += ` ORDER BY id DESC LIMIT ?`
 	args = append(args, limit)

@@ -13,7 +13,7 @@ import (
 // git tag and overrides it with -ldflags "-X agent-ssh-proxy/internal/core.Version=<version>".
 // It must stay a package-level variable because the linker's -X flag only
 // patches string variables, not constants.
-var Version = "0.5.1"
+var Version = "0.6.0"
 
 // TimeFormat is the RFC3339 layout used for every timestamp on the wire.
 const TimeFormat = time.RFC3339
@@ -123,6 +123,14 @@ type Task struct {
 	PayloadHash string  `json:"-"`
 	OutputPath  string  `json:"-"`
 	Truncated   bool    `json:"output_truncated"`
+}
+
+// TaskSummary is the lightweight task counters returned by
+// GET /api/tasks/summary.
+type TaskSummary struct {
+	Active           int `json:"active"`
+	AwaitingApproval int `json:"awaiting_approval"`
+	Abnormal24h      int `json:"abnormal_24h"`
 }
 
 // AuditEntry is a recorded operation or lifecycle event.
