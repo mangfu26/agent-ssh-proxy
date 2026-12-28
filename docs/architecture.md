@@ -46,7 +46,7 @@ MCP 端点挂在 HTTP 层之下，复用同一套 Bearer 令牌与同源检查�
   - `internal/sshx`：在状态收敛点广播——`CreateTerminal` 广播 `terminal.created`；`StartTask` 广播 `task.created`（`queued`）与切换 `running` 的 `task.updated`、`terminal.updated`；策略拒绝/挂起/失败后广播 `task.updated`；`finishCurrent` 广播任务终态 `task.updated` 与回到 `idle` 的 `terminal.updated`；`onSessionEnd` 广播 `disconnected` 的 `terminal.updated` 或关闭的 `terminal.deleted`；`CloseTerminal` 对数据库终端的关闭广播 `terminal.deleted`。
   - 输出泵：`taskExec.WriteOutput` 在正常写文件后把已写字节追加到内存批次；约每 75 毫秒或累积满 32 KiB 时发布 `task.output`（按 UTF-8 rune 边界裁剪，未完整 rune 留到下次），任务结束时 flush 剩余字节；达到输出上限后不再有字节写入，因此不会产生虚假增量。合并只影响事件，不改变输出文件字节、顺序、上限与截断。
   - 审计：`store.AddAudit` 成功写入并回填 ID/时间后广播 `audit.created`，覆盖 `httpapi` 与 `sshx` 的全部审计来源且每条只发一次；写入失败仍返回原错误且不广播。
-- 事件类型清单、payload 形状与 SSE 帧/续传契约见 [api.md](api.md)。
+- 事件类型清单、payload 形状与 SSE 帧/续传契约见 [api-events-mcp.md](api-events-mcp.md)。
 
 管理台（`web/`）的数据流：
 
@@ -54,13 +54,13 @@ MCP 端点挂在 HTTP 层之下，复用同一套 Bearer 令牌与同源检查�
 - 历史列表使用只读游标分页（`limit` + `before` / `before_id`）：首屏页大小为任务 50 条、审计 50/100/200 条（默认 100）、终端 open 最多 500 条与 closed 100 条、本终端任务 50 条、概览近期任务 7 条；返回条数达到页大小即可能还有更旧记录。存在更旧记录时由卡片/面板底部的显式「加载更多」按钮请求更旧页并追加去重排序，不使用无限滚动；首屏、筛选变化、手动刷新与 `resync` 重置到第一页，主动加载更多不截断已有结果。
 - 概览只并行读取 `listHosts`、open 终端（`scope=open&limit=500`）、近期任务（`limit=7`）、`listCredentials` 与 `GET /api/tasks/summary`；统计卡使用 `active`、`awaiting_approval`、`abnormal_24h`，活跃终端按 open 终端中 `starting`/`idle`/`running` 计数。任务事件到达时只保留最新 7 条并合并式刷新 `taskSummary`（in-flight 请求去重，不轮询），终端事件只维护 open 集合。
 - 任务页首屏并行读取任务第一页（`limit=50`）、主机、open/closed 终端（500/100）与 `GET /api/tasks/summary`；工具栏「进行中」计数胶囊使用 summary 的全局 `active`，summary 未加载或请求失败时回退按已加载任务本地统计；任务 SSE 事件到达时合并式刷新 summary（in-flight 请求去重，不轮询）。
-- 终端页按 scope 分开加载 open 与 closed（只有勾选「显示已关闭」才请求 closed 首页），单终端定位 `/terminals?select=<id>` 找不到时调用 `GET /api/terminals/{id}` 并按需合并选中，不回退拉取全量；任务页的终端名称查询同样以 open 500 与 closed 100 合并。任务页与审计页的文本搜索只过滤已加载记录，服务端筛选参数仍参与分页查询。
+- 终端页按 scope 分开加载 open 与 closed（只有勾选「显示已关闭」才请求 closed 首页），单终端定位 `/terminals?select=<id>` 找不到时调用 `GET /api/terminals/{id}` 并按需合并选中，不回退拉取全量；任务页的终端名称查询同样以 open 500 与 closed 100 合并。任务页与审计页的文本搜索、凭据页的类型筛选只过滤已加载记录（凭据一次读取全部，无分页）；任务页的状态/主机/终端筛选与审计页的主机筛选作为服务端参数参与分页查询，入口均为表头列筛选控件（`ColumnFilter`；任务页筛选聚焦列头，顶部工具条只留跨列搜索与操作组）。
 - 登录后只建立一条 `GET /api/events` 连接（`fetch` + `ReadableStream`，Bearer 令牌与 `Last-Event-ID` 放在请求头，不使用 `EventSource`）；各页面按事件类型把 payload 合并进本地列表与详情状态，删除事件按 `id` 移除或改为 `closed`。SSE 合并受本地内存上限约束（任务列表与单终端任务 500 条、审计 1000 条）；达到上限丢弃已加载旧记录时把 `hasMore` 置回 true，未加载的旧已关闭终端不加入分页集合。
 - 连接断开按指数退避自动重连；服务端补发缓冲事件或发 `resync`。前端收到 `resync`（或重连成功但没有事件游标可续传）时重新拉取当前页面相关的 REST 快照，再继续应用后续事件；事件与加载并发时以重新拉取收敛。
 - 任务输出由 `task.output` 按字节偏移增量追加；本地游标与事件 `offset` 不连续（缺口/重叠）或收到 `resync`、任务终态时，用 REST 从本地游标补读。`OutputViewer` 保留最近 600K 字符的显示窗口，下载与分页仍走 REST，分页预算耗尽时用自续读队列完成剩余读取。
-- 连接状态（连接中、已连接、重连中、离线）驱动顶栏与侧栏提示；`/healthz` 只在启动和每次重连成功时调用以刷新版本信息。
+- 连接状态（连接中、已连接、重连中、离线）驱动顶栏的状态胶囊与重连提示；`/healthz` 只在启动和每次重连成功时调用以刷新版本信息。
 
-界面视觉与响应式约定见 [development.md](development.md) 的「前端设计系统（Calm UI）」：设计令牌与全局原语集中在 `web/src/styles/base.css`，`web/src/lib/theme.ts` 管理暗/亮主题与动效偏好，页面不设页面级标题、名称只由顶栏面包屑显示。
+界面视觉与响应式约定见 [development.md](development.md) 的「前端设计系统（Calm UI）」：设计令牌与全局原语集中在 `web/src/styles/base.css`（唯一页面级滚动容器为 `.app-content`），`web/src/lib/theme.ts` 管理暗/亮主题与动效偏好；页面不设页面级标题、名称只由顶栏面包屑显示。顶栏与各页工具条通过 `web/src/lib/fit.ts` 的 `useFitLadder` 按实测宽度输出 `data-level` 逐级降级，页面布局使用容器查询；数据表所有列保持可见、只在表格容器内横向滚动，筛选使用表头 `ColumnFilter`；加载态使用带 `aria-busy` 的同形骨架，空态为紧凑行内布局。
 
 ## 实体模型
 
@@ -133,7 +133,7 @@ Evaluate(ctx, PolicyRequest) (PolicyDecision, reason string, err error)
 - 当前没有 RBAC（Role-Based Access Control，基于角色的访问控制）、用户账户、配额或按资源授权。
 - 默认只监听回环地址；监听非回环地址必须显式传入 `--allow-remote`。服务本身不终止 TLS。
 - 登录自启动是**当前用户级**边界：注册写入当前用户的登录配置，登录时以同一用户权限启动，不提升权限、不是系统服务；注册内容不含访问令牌或主密钥。
-- 对外暴露时应使用 HTTPS 反向代理或 SSH 隧道，并保护数据目录与主密钥。详见 [security.md](security.md) 与 [deployment.md](deployment.md)。
+- 对外暴露时应使用 HTTPS 反向代理或 SSH 隧道，并保护数据目录与主密钥。详见 [security.md](security.md) 与 [deployment-remote.md](deployment-remote.md)。
 
 ## 数据与持久化
 
@@ -145,7 +145,7 @@ Evaluate(ctx, PolicyRequest) (PolicyDecision, reason string, err error)
 - 任务原始输出位于数据目录的 `output/<task-id>.log`，任务行在创建时即记录该路径，`rejected`、`awaiting_approval` 和失败的任务同样如此；输出文件只在策略允许执行时创建，未执行的任务没有输出文件。
 - 任务、终端、输出与审计历史没有自动清理或全局配额；游标分页（`limit` + `before` / `before_id`）只限制单次读取范围，不删除或归档历史记录；删除配置不会删除历史任务、输出和审计。
 
-数据目录、备份与迁移要求见 [deployment.md](deployment.md)。
+数据目录、备份与迁移要求见 [deployment-runtime.md](deployment-runtime.md)。
 
 ## 当前版本的能力边界
 

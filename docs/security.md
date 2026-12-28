@@ -54,7 +54,7 @@
 - 同源检查不比较 Origin scheme 与实际传输协议，便于 HTTPS 反向代理转发到 HTTP 上游。代理必须保留原始 `Host`，否则同源判断会失败。
 - Web 管理台与 API 同源提供；前端不做任何第三方 CDN 请求。
 
-远程暴露时的推荐做法与拓扑见 [deployment.md](deployment.md)：
+远程暴露时的推荐做法与拓扑见 [deployment-remote.md](deployment-remote.md)：
 
 1. 保持服务监听回环地址，用 SSH 隧道访问。
 2. 在同机放置 HTTPS 反向代理，由代理终止 TLS；上游指向 `127.0.0.1`。
@@ -75,7 +75,7 @@
 
 - 登录自启动是**当前用户级**注册：写入当前用户可写的登录配置（Windows `HKCU` Run 键、`~/Library/LaunchAgents`、`~/.config/systemd/user`、`~/.config/autostart`），登录时以同一用户、同一权限启动，**不提升权限**，也不是系统服务。任何能修改这些用户级位置的本机代码已经拥有同等权限。
 - 注册内容只包含可执行文件绝对路径与显式传入的启动参数；**不包含访问令牌、主密钥、凭据或数据库内容**。令牌与主密钥仍从数据目录读取并受文件权限保护。
-- 若服务以 `--allow-remote` 启动并开启自启动，该参数会被持久化，之后每次登录都会监听非回环地址。开启时审计 `autostart.enabled` 会追加暴露持久化警告；设置页在监听地址非回环时也会显示警告。对外暴露前请先阅读本文件与 [deployment.md](deployment.md) 的远程部署拓扑。
+- 若服务以 `--allow-remote` 启动并开启自启动，该参数会被持久化，之后每次登录都会监听非回环地址。开启时审计 `autostart.enabled` 会追加暴露持久化警告；设置页在监听地址非回环时也会显示警告。对外暴露前请先阅读本文件与 [deployment-remote.md](deployment-remote.md)。
 - 拒绝注册位于系统临时目录的可执行文件（`autostart_transient_executable`），避免 `go run` 等临时路径被写入持久化配置。
 - Windows 使用 Run 键调用 PowerShell 隐藏窗口启动；Run 键加 PowerShell 是常见持久化模式，个别安全软件可能按启发式规则告警或拦截。注册位置仅限当前用户，不需要管理员权限。
 - 读取注册失败不影响服务启动；控制器不可用时接口报告 `supported: false`，`PUT` 返回 `autostart_unsupported`。
@@ -130,4 +130,4 @@
 - 备份、迁移或复制时，把整个目录一起处理；恢复时保持文件权限，并确认运行账户仍是唯一可读用户。
 - 服务关闭时使用 SIGINT/SIGTERM 触发优雅停止；但即使异常退出，WAL 模式下的 SQLite 仍可恢复。
 
-数据目录文件清单与备份步骤见 [deployment.md](deployment.md)。
+数据目录文件清单与备份步骤见 [deployment-runtime.md](deployment-runtime.md)。

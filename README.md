@@ -13,7 +13,7 @@
 - **中文 Web 管理台**：概览、主机、凭据、终端、任务、审计和接入配置。
 - **MCP 接入**：Agent 通过 Streamable HTTP 接入，复用同一执行内核。MCP（Model Context Protocol，模型上下文协议）是 Agent 调用外部工具的通用协议。
 - **审批扩展点**：执行策略接口预留允许、拒绝、等待；默认允许执行。
-- **登录自启动**：可在「设置与接入」一键开启当前用户登录时自动启动（Windows Run 键、macOS LaunchAgent、Linux systemd 用户服务或 XDG autostart），无需管理员权限，详见 [docs/deployment.md](docs/deployment.md)。
+- **登录自启动**：可在「设置与接入」一键开启当前用户登录时自动启动（Windows Run 键、macOS LaunchAgent、Linux systemd 用户服务或 XDG autostart），无需管理员权限，详见 [docs/deployment-runtime.md](docs/deployment-runtime.md)。
 
 ## 下载与启动
 
@@ -85,7 +85,7 @@ chmod +x ./darwin-arm64/agent-ssh-proxy
 
 首次启动之后要再次查看访问令牌，可执行 `--print-token`（数据目录非默认时同时传 `--data-dir`），例如 `.\windows-amd64\agent-ssh-proxy.exe --data-dir .\data --print-token`。它只读取并校验已有的 `api_token` 文件，不启动服务、不创建或修改任何文件，服务运行时也可执行；令牌不存在或文件损坏时报错退出且不会覆盖文件。该令牌拥有完整管理权限，注意不要写入共享终端历史或日志。
 
-**升级**：下载新版 zip，用新的可执行文件替换旧的，保留原数据目录即可，数据库迁移不会删除已有数据。升级前建议先备份整个数据目录。更多细节见 [docs/deployment.md](docs/deployment.md)。
+**升级**：下载新版 zip，用新的可执行文件替换旧的，保留原数据目录即可，数据库迁移不会删除已有数据。升级前建议先备份整个数据目录。更多细节见 [docs/deployment-runtime.md](docs/deployment-runtime.md)。
 
 ## 首次使用
 
@@ -169,12 +169,12 @@ Authorization: Bearer <服务访问令牌>
 
 **备份与迁移时必须保留整个数据目录，包括加密主密钥 `master.key`。** 只复制数据库而遗漏主密钥会导致已有凭据无法解密，主密钥丢失后没有恢复手段。
 
-发现损坏的 `api_token` 或 `master.key` 时，程序会报错停止，不会自动覆盖；已有数据库缺失主密钥时也会停止，避免生成无法解密原凭据的新密钥。请勿让多个服务进程共用同一个数据目录。当前是单管理员令牌模型，尚未实现多用户权限隔离；请求中的 `actor_id`、`agent_id` 用于来源标记，不是独立的用户认证。数据目录结构、备份与迁移步骤见 [docs/deployment.md](docs/deployment.md)，安全模型见 [docs/security.md](docs/security.md)。
+发现损坏的 `api_token` 或 `master.key` 时，程序会报错停止，不会自动覆盖；已有数据库缺失主密钥时也会停止，避免生成无法解密原凭据的新密钥。请勿让多个服务进程共用同一个数据目录。当前是单管理员令牌模型，尚未实现多用户权限隔离；请求中的 `actor_id`、`agent_id` 用于来源标记，不是独立的用户认证。数据目录结构、备份与迁移步骤见 [docs/deployment-runtime.md](docs/deployment-runtime.md)，安全模型见 [docs/security.md](docs/security.md)。
 
 ## 远程访问与长期运行
 
-默认仅监听 `127.0.0.1`，管理台与 MCP 只在本机访问。需要远程访问时，推荐保持回环监听并通过 SSH 本地转发（`ssh -N -L 8080:127.0.0.1:8080 user@server`）访问，或由同机的 HTTPS 反向代理终止 TLS 后转发到 `127.0.0.1:8080`；服务本身不终止 TLS，直接监听非回环地址时必须显式配置 `--allow-remote` 并由 TLS 或可信网络保护。Linux 上可用 systemd 作为系统服务长期运行；个人工作站可在设置页开启当前用户登录自启动。SSH 隧道、反向代理配置、自启动与 systemd 示例见 [docs/deployment.md](docs/deployment.md)。
+默认仅监听 `127.0.0.1`，管理台与 MCP 只在本机访问。需要远程访问时，推荐保持回环监听并通过 SSH 本地转发（`ssh -N -L 8080:127.0.0.1:8080 user@server`）访问，或由同机的 HTTPS 反向代理终止 TLS 后转发到 `127.0.0.1:8080`；服务本身不终止 TLS，直接监听非回环地址时必须显式配置 `--allow-remote` 并由 TLS 或可信网络保护。Linux 上可用 systemd 作为系统服务长期运行；个人工作站可在设置页开启当前用户登录自启动。SSH 隧道与反向代理配置见 [docs/deployment-remote.md](docs/deployment-remote.md)，自启动与 systemd 示例见 [docs/deployment-runtime.md](docs/deployment-runtime.md)。
 
 ## 参与开发
 
-开发环境搭建、目录结构、测试与检查命令见 [docs/development.md](docs/development.md)；源码构建脚本、六平台产物与发版流程见 [docs/deployment.md](docs/deployment.md)。接口契约见 [docs/api.md](docs/api.md)，当前验证状态与已知限制见 [docs/verification.md](docs/verification.md)。
+开发环境搭建、目录结构与前端设计系统见 [docs/development.md](docs/development.md)；编码、测试、提交与版本发布约定见 [docs/conventions.md](docs/conventions.md)；可重复的验证命令见 [docs/verification-procedures.md](docs/verification-procedures.md)；源码构建脚本、六平台产物与发版流程见 [docs/deployment.md](docs/deployment.md)。接口契约见 [docs/api.md](docs/api.md)，当前验证状态与已知限制见 [docs/verification.md](docs/verification.md)。
