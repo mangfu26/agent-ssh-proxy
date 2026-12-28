@@ -20,6 +20,7 @@
 | 游标分页与任务统计（`internal/store/pagination_test.go`、`internal/httpapi/pagination_test.go`） | `go test ./... -count=1` 通过：任务/审计/终端分页与 `limit` 默认值/截断/错误码（`invalid_limit`、`invalid_cursor`、`invalid_scope`）、`before`/`before_id` 只取更旧记录、终端 `scope`、`SummarizeTasks` 与 `GET /api/tasks/summary`、`GET /api/terminals/{id}`。 |
 | 历史分页、加载更多与筛选（真实可见浏览器，独立数据目录实例） | 通过：任务首屏 50 条，在 63 条预置数据下点击「加载更早任务」追加至 63 条后按钮消失；任务状态列头筛选得 7 行并可清除；审计 100→130 条，主机列头筛选得 32 行；终端勾选「显示已关闭」为 102 项（2 open + 100 closed），加载更多至 105 项并显示「已全部加载」；凭据类型列头筛选可切换与清除。详见下文「管理台 Calm UI 与交互验收」。 |
 | Calm UI 外观与交互验收（直接操作可见浏览器，独立实例） | 通过：7 页与任务详情、登录页无 `h1`/`.page-header`/`.eyebrow`、无页面级标题与副标题；暗色与亮色主题的背景/面板/强调色令牌已核对；面板无投影、每页可见 `.btn-primary` ≤1、弹窗规格与 Esc 关闭、骨架与输出骨架条、列头筛选、登录页与任务详情空态正常；900×680、720×560（任务页）与 390×844 视口无整页横向溢出；详见下文「管理台 Calm UI 与交互验收」与「响应式与容器查询验收」。 |
+| 自定义下拉选择器（直接操作可见浏览器，独立实例） | 通过：原生 `<select>` 全部替换为 `AppSelect`（`web/src` 模板无 `<select>`/`<option>`，运行页面 `select` 数为 0）；表头列筛选、审计表脚「每页条数」、连接身份弹窗「凭据」与新建终端「连接身份」（按主机分组）均渲染自定义 `role="listbox"` 弹层（Teleport 到 body、`position: fixed`、`z-index: 100`、`--shadow-float`、暗/亮令牌正确）；选项强调色选中态 + Check、键盘 ArrowUp/Down/Home/End/Enter/Space/Escape/Tab、内部滚动、Esc 不连带关闭模态、筛选与分页行为（含数值型 `limit`）正常；详见下文「下拉选择器验收」。 |
 | 设置页全宽与响应式布局（直接操作可见浏览器，独立实例） | 通过：1912×867 下 `.settings-view` 宽 1682px、全宽卡片 621/1049/1682px 且无 `max-width`；状态/服务设置、运行时、只读与底部区域列数正确；容器查询在 900×680 与 390×844 下按断点折叠（390×844 全部单列）且无横向溢出；令牌揭示与运行时保存/校验/恢复通过；详见下文「管理台 Calm UI 与交互验收」。 |
 | 任务页分栏预览与列头筛选（直接操作可见浏览器，独立实例） | 通过：桌面列表卡与预览区约 1:1（380/379px），预览内命令与输出约 2:3（673/1009px），命令面板底部只显示目的；筛选位于主机/终端/状态列头（3 个 `ColumnFilter`），顶部仅跨列搜索与操作组；键盘 Enter 选中第二行切换预览并关闭「查看最新」；容器 ≤760px 下页面自然滚动、命令/输出上下堆叠；详见下文「管理台 Calm UI 与交互验收」。 |
 | `go test ./internal/sshx ./internal/store -count=3` | 三轮通过，无 flake。 |
@@ -95,6 +96,18 @@ Go 测试覆盖（`internal/events`、`internal/httpapi`、`internal/sshx`、`in
 - 设置页：1912×867 下 `.settings-view` 宽 1682px，全宽卡片无 `max-width`，卡片宽 621 / 1049 / 1682px，`status` 2 列、`runtime` 3 列、`readonly` 2 列、`bottom` 2 列，无整页横向溢出；徽标：在线 ok、只读默认、可保存 muted、未开启 muted、`/mcp` muted、默认隐藏默认；点击「点击显示」后令牌区域显示明文、`.token-value` 非掩码、徽标变「已揭示」、按钮变「隐藏」，再次点击恢复掩码；「空闲回收超时」改为 `15` 保存后 API 返回 `idle_timeout_minutes=15` 且按钮恢复禁用，改为 `0` 保存时行内显示「空闲回收超时必须是 1–10080 之间的整数。」并出现 Toast「运行时设置未保存请先修正标红的输入值。」且不落库，改回 `10` 保存后 API 恢复 `10`；自启动卡片渲染「未开启」、Windows 机制说明与可复制的将注册命令（未切换真实 Run 键）。
 - 任务详情页：有效任务页无页面标题，工具栏按钮（返回任务列表、ID、状态、复制任务 ID、刷新）正常，`detail-grid` 双列为 1025 / 645px，输出面板与页脚正常，`outputPre` 显示内容；失败任务（`#/tasks/task_demo_003`）显示失败状态横幅、错误提示与输出，无多余主按钮。不存在的任务 `#/tasks/does-not-exist` 显示紧凑「任务不存在」行内空态（高约 63px）与主按钮「返回任务列表」，无整页溢出；390px 宽度下工具栏降级为图标按钮（复制/刷新）且 ID 与状态可辨。
 - 登录页：新标签页打开 `#/connect`（无 `sessionStorage`）显示居中卡片 400×407px、圆角 16px、无投影、跟随主题背景；文案简洁，`data-testid` 存在，占位符「粘贴 Bearer 令牌」；错误令牌提交后显示「访问令牌无效，请检查后重试。」，输入框加 `.input-error`（边框 `rgb(200, 80, 72)`）并设 `aria-invalid="true"`；正确令牌提交后跳转 `#/overview` 并写入 `sessionStorage`。
+
+### 下拉选择器验收（直接操作可见浏览器）
+
+在独立临时数据目录实例（3 台主机、2 个凭据、3 个连接身份、8 条审计）的真实可见 Chromium 窗口（约 604×894 与 920px 宽、暗/亮主题、动效标准/降低）中验证：
+
+- `web/src` 模板无 `<select>`/`<option>`/`<optgroup>`，运行页面 DOM 中 `select` 数为 0；`base.css` 无 select 专用样式与 `--select-chevron*` 令牌；`AppModal` 焦点陷阱选择器已不含 `select`。
+- 审计「主机」列头 `ColumnFilter`（`aria-label="按主机筛选"`）弹层 `role="listbox"`，含「全部主机」与 `name · address` 选项；选择后剩余 2 行、列头强调态显示当前主机、出现「清除筛选」；键盘 ArrowDown 打开并移动活动项、Escape 关闭且不改筛选；弹层 Teleport 到 body，604px 视口下右缘自动左移不溢出。
+- 审计表脚「每页条数」（`compact` 胶囊，`aria-label="每页条数"`）弹层含 50/100/200 并带选中 Check；选 50 后请求 `GET /api/audit?limit=50&host_id=...`（数值型），清除筛选回到 100 并请求 `limit=100`；暗/亮主题弹层表面分别为 `rgb(23, 28, 36)` / `rgb(247, 249, 251)`，选中项为强调色 soft 底与强调色文字。
+- 「添加连接身份」弹窗「凭据」下拉：弹层 `z-index: 100` 高于模态遮罩 90、位于 `.modal-panel` 范围内不被裁剪；选项为 `名称 · 密码/私钥`，切换后「使用凭据」摘要同步；Esc 仅关下拉、再按 Esc 关模态，Tab 关闭下拉并继续焦点顺序。
+- 「新建终端」弹窗「连接身份」下拉按主机分组（`role="group"` + 主机名标题）；切换到「运维账号 · ops」后目标预览更新为 `192.168.0.118:22 ops@OKM-远程协助`。
+- 任务页 `ColumnFilter`（`按主机筛选` / `按状态筛选`）弹层选项与列头位置正常，状态 11 项在 `max-height: 280px` 内滚动，End/Home 活动项滚入可视区，控制台无错误。
+- 动效降低（`html[data-motion="reduced"]`）下 `--dur-2` 为 `1ms`，弹层过渡随令牌即时完成。
 
 ### 响应式与容器查询验收（直接操作可见浏览器）
 

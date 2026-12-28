@@ -15,6 +15,7 @@ import {
 import EmptyState from '../components/EmptyState.vue'
 import ErrorNote from '../components/ErrorNote.vue'
 import ColumnFilter from '../components/ColumnFilter.vue'
+import AppSelect from '../components/AppSelect.vue'
 import { api } from '../api/endpoints'
 import type { AuditEntry, Host } from '../api/types'
 import { errorMessage, toast } from '../lib/toast'
@@ -30,6 +31,17 @@ const refreshing = ref(false)
 const loadError = ref('')
 const hostFilter = ref('')
 const limit = ref(100)
+const pageSizeOptions = [
+  { value: 50, label: '每页 50 条' },
+  { value: 100, label: '每页 100 条' },
+  { value: 200, label: '每页 200 条' },
+]
+const limitModel = computed<string | number>({
+  get: () => limit.value,
+  set: (value) => {
+    limit.value = Number(value)
+  },
+})
 const search = ref('')
 const auditHasMore = ref(false)
 const loadingMore = ref(false)
@@ -373,11 +385,12 @@ onMounted(() => {
             </span>
           </div>
           <div class="table-foot-actions">
-            <select v-model.number="limit" class="select foot-select" aria-label="每页条数">
-              <option :value="50">每页 50 条</option>
-              <option :value="100">每页 100 条</option>
-              <option :value="200">每页 200 条</option>
-            </select>
+            <AppSelect
+              v-model="limitModel"
+              variant="compact"
+              :options="pageSizeOptions"
+              aria-label="每页条数"
+            />
             <button
               v-if="auditHasMore"
               type="button"
@@ -624,16 +637,6 @@ onMounted(() => {
   gap: 6px;
   flex-wrap: wrap;
   margin-left: auto;
-}
-
-.foot-select {
-  height: 26px;
-  min-height: 26px;
-  width: auto;
-  padding: 0 26px 0 9px;
-  border-radius: var(--radius-pill);
-  font-size: 11px;
-  background-position: right 9px center;
 }
 
 /* ---------- 单元格 ---------- */

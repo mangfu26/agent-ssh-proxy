@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { ChevronDown } from 'lucide-vue-next'
+import AppSelect from './AppSelect.vue'
 
 interface ColumnFilterOption {
   value: string
@@ -28,45 +29,59 @@ const selectedLabel = computed(
   () => props.options.find((option) => option.value === props.modelValue)?.label ?? '',
 )
 const active = computed(() => props.modelValue !== '' && selectedLabel.value !== '')
+const selectOptions = computed(() => [
+  { value: '', label: allText.value },
+  ...props.options.map((option) => ({ value: option.value, label: option.label })),
+])
 
-function onChange(event: Event): void {
-  emit('update:modelValue', (event.target as HTMLSelectElement).value)
+function onUpdate(value: string | number): void {
+  emit('update:modelValue', String(value))
 }
 </script>
 
 <template>
-  <span class="col-filter" :class="{ active }" @click.stop>
-    <span v-if="active" class="cf-dot" aria-hidden="true" />
-    <span class="cf-text">
-      {{ label }}<template v-if="active"> · {{ selectedLabel }}</template>
-    </span>
-    <ChevronDown class="cf-chevron" :size="10" :stroke-width="2" aria-hidden="true" />
-    <select
-      class="cf-select"
-      :value="modelValue"
+  <span
+    class="col-filter"
+    :class="{ active }"
+    :title="active ? `${ariaLabel}：${selectedLabel}` : ariaLabel"
+    @click.stop
+  >
+    <AppSelect
+      variant="bare"
+      :model-value="modelValue"
+      :options="selectOptions"
       :aria-label="ariaLabel"
-      :title="active ? `${ariaLabel}：${selectedLabel}` : ariaLabel"
-      @change="onChange"
-      @click.stop
+      @update:model-value="onUpdate"
     >
-      <option value="">{{ allText }}</option>
-      <option v-for="option in options" :key="option.value" :value="option.value">
-        {{ option.label }}
-      </option>
-    </select>
+      <template #trigger>
+        <span v-if="active" class="cf-dot" aria-hidden="true" />
+        <span class="cf-text">
+          {{ label }}<template v-if="active"> · {{ selectedLabel }}</template>
+        </span>
+        <ChevronDown class="cf-chevron" :size="10" :stroke-width="2" aria-hidden="true" />
+      </template>
+    </AppSelect>
   </span>
 </template>
 
 <style scoped>
 .col-filter {
-  position: relative;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-width: 0;
+  margin: -4px 0 -4px -6px;
+  vertical-align: middle;
+}
+
+.col-filter :deep(.as-trigger) {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   height: 22px;
   max-width: 100%;
+  min-width: 0;
   padding: 0 6px;
-  margin: -4px 0 -4px -6px;
   border-radius: var(--radius-pill);
   border: 1px solid transparent;
   background: transparent;
@@ -77,7 +92,6 @@ function onChange(event: Event): void {
   text-transform: uppercase;
   line-height: 1;
   white-space: nowrap;
-  vertical-align: middle;
   cursor: pointer;
   transition:
     background-color var(--dur-2) var(--ease),
@@ -85,24 +99,26 @@ function onChange(event: Event): void {
     color var(--dur-2) var(--ease);
 }
 
-.col-filter:hover {
+.col-filter :deep(.as-trigger:hover:not(:disabled)) {
   background: var(--surface-hover);
   color: var(--text-2);
 }
 
-.col-filter:focus-within {
+.col-filter :deep(.as-trigger:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
-.col-filter.active {
+.col-filter.active :deep(.as-trigger) {
   color: var(--accent);
   background: var(--accent-soft);
   border-color: var(--accent-line);
 }
 
-.col-filter.active:hover {
+.col-filter.active :deep(.as-trigger:hover:not(:disabled)) {
   color: var(--accent-hover);
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
 }
 
 .cf-dot {
@@ -114,6 +130,7 @@ function onChange(event: Event): void {
 }
 
 .cf-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -121,28 +138,5 @@ function onChange(event: Event): void {
 .cf-chevron {
   flex: none;
   opacity: 0.85;
-}
-
-.cf-select {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  opacity: 0;
-  appearance: none;
-  -webkit-appearance: none;
-  cursor: pointer;
-  font-size: 12px;
-}
-
-.cf-select option {
-  background: var(--surface-1);
-  color: var(--text-1);
-  font-size: 12px;
-  letter-spacing: 0;
-  text-transform: none;
 }
 </style>

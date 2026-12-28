@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { Info, Loader2, SquareTerminal } from 'lucide-vue-next'
 import AppModal from './AppModal.vue'
+import AppSelect from './AppSelect.vue'
 import type { Host, Profile } from '../api/types'
 
 const props = withDefaults(
@@ -40,6 +41,20 @@ const groups = computed(() => {
     profiles: list,
   }))
 })
+
+const profileOptions = computed(() =>
+  groups.value.flatMap((group) =>
+    group.profiles.map((profile) => ({
+      value: profile.id,
+      label: `${profile.name} · ${profile.username}`,
+      group: group.host?.name ?? group.hostId,
+    })),
+  ),
+)
+
+function onProfileChange(value: string | number): void {
+  profileId.value = String(value)
+}
 
 watch(
   () => props.open,
@@ -85,16 +100,17 @@ function submit() {
       </div>
 
       <template v-else>
-        <label class="field">
+        <div class="field">
           <span class="field-label">连接身份 <span class="req">*</span></span>
-          <select v-model="profileId" class="select">
-            <optgroup v-for="group in groups" :key="group.hostId" :label="group.host?.name ?? group.hostId">
-              <option v-for="profile in group.profiles" :key="profile.id" :value="profile.id">
-                {{ profile.name }} · {{ profile.username }}
-              </option>
-            </optgroup>
-          </select>
-        </label>
+          <AppSelect
+            :model-value="profileId"
+            variant="field"
+            :options="profileOptions"
+            :disabled="pending"
+            aria-label="连接身份"
+            @update:model-value="onProfileChange"
+          />
+        </div>
 
         <div v-if="selected" class="target-preview">
           <div class="preview-icon"><SquareTerminal :size="15" /></div>

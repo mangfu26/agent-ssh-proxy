@@ -66,8 +66,6 @@
   --switch-track-border: var(--line-2);
   --switch-thumb: var(--text-2);
   --skeleton-bg: var(--surface-2);
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23788391' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  --select-chevron-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 
   /* 圆角 */
   --radius-6: 6px;
@@ -152,7 +150,6 @@ html[data-theme="light"] {
   --switch-track-border: rgba(16, 28, 46, 0.14);
   --switch-thumb: #ffffff;
   --skeleton-bg: #e8ecf1;
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23667381' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 
   --shadow-float: 0 1px 2px rgba(18, 32, 52, 0.05), 0 10px 24px -12px rgba(18, 32, 52, 0.24);
   --shadow-modal: 0 2px 6px rgba(18, 32, 52, 0.07), 0 22px 48px -22px rgba(18, 32, 52, 0.3);
@@ -233,8 +230,7 @@ a:hover {
 
 button,
 input,
-textarea,
-select {
+textarea {
   font: inherit;
   color: inherit;
 }
@@ -650,8 +646,7 @@ html[data-motion="reduced"] .skeleton-line {
 }
 
 .input,
-.textarea,
-.select {
+.textarea {
   width: 100%;
   min-width: 0;
   background: var(--bg);
@@ -668,8 +663,7 @@ html[data-motion="reduced"] .skeleton-line {
     background-color var(--dur-2) var(--ease);
 }
 
-.input,
-.select {
+.input {
   height: 32px;
 }
 
@@ -679,14 +673,12 @@ html[data-motion="reduced"] .skeleton-line {
 }
 
 .input:hover:not(:disabled),
-.textarea:hover:not(:disabled),
-.select:hover:not(:disabled) {
+.textarea:hover:not(:disabled) {
   border-color: var(--line-3);
 }
 
 .input:focus,
-.textarea:focus,
-.select:focus {
+.textarea:focus {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
@@ -694,8 +686,7 @@ html[data-motion="reduced"] .skeleton-line {
 }
 
 .input:disabled,
-.textarea:disabled,
-.select:disabled {
+.textarea:disabled {
   opacity: 0.48;
   cursor: not-allowed;
 }
@@ -736,44 +727,6 @@ textarea.code-area {
 .input-wrap,
 .input-pill-wrap {
   position: relative;
-}
-
-.select {
-  appearance: none;
-  -webkit-appearance: none;
-  padding-right: 30px;
-  background-image: var(--select-chevron);
-  background-repeat: no-repeat;
-  background-position: right 10px center;
-  background-size: 10px 6px;
-  cursor: pointer;
-}
-
-/* 可选包装：用 mask + CSS 变量着色 chevron，颜色随主题自动切换 */
-.select-wrap {
-  position: relative;
-}
-
-.select-wrap .select {
-  background-image: none;
-}
-
-.select-chevron {
-  position: absolute;
-  right: 10px;
-  top: 50%;
-  width: 10px;
-  height: 6px;
-  transform: translateY(-50%);
-  background-color: var(--text-3);
-  -webkit-mask: var(--select-chevron-mask) center / contain no-repeat;
-  mask: var(--select-chevron-mask) center / contain no-repeat;
-  pointer-events: none;
-}
-
-.select option {
-  background: var(--surface-1);
-  color: var(--text-1);
 }
 
 .input-row {
@@ -1020,8 +973,7 @@ input.switch:disabled {
   font-size: 10.5px;
 }
 
-.filter-bar .input,
-.filter-bar .select {
+.filter-bar .input {
   height: 32px;
   min-height: 32px;
   font-size: 12px;

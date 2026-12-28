@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { KeyRound, Loader2, Save, UserRound } from 'lucide-vue-next'
 import AppModal from './AppModal.vue'
+import AppSelect from './AppSelect.vue'
 import CopyButton from './CopyButton.vue'
 import type { Credential, Host, Profile, ProfileInput } from '../api/types'
 
@@ -28,6 +29,17 @@ const localError = ref('')
 const selectedCredential = computed(() =>
   props.credentials.find((credential) => credential.id === credentialId.value),
 )
+
+const credentialOptions = computed(() =>
+  props.credentials.map((credential) => ({
+    value: credential.id,
+    label: `${credential.name} · ${credential.type === 'password' ? '密码' : '私钥'}`,
+  })),
+)
+
+function onCredentialChange(value: string | number): void {
+  credentialId.value = String(value)
+}
 
 watch(
   () => props.open,
@@ -85,19 +97,22 @@ function submit() {
           <span class="field-label">SSH 用户名 <span class="req">*</span></span>
           <input v-model="username" class="input mono" placeholder="root" autocomplete="off" spellcheck="false" />
         </label>
-        <label class="field span-2">
+        <div class="field span-2">
           <span class="field-label">凭据 <span class="req">*</span></span>
-          <select v-model="credentialId" class="select">
-            <option v-if="credentials.length === 0" value="">暂无可用凭据</option>
-            <option v-for="credential in credentials" :key="credential.id" :value="credential.id">
-              {{ credential.name }} · {{ credential.type === 'password' ? '密码' : '私钥' }}
-            </option>
-          </select>
+          <AppSelect
+            :model-value="credentialId"
+            variant="field"
+            :options="credentialOptions"
+            :disabled="pending || credentials.length === 0"
+            placeholder="暂无可用凭据"
+            aria-label="凭据"
+            @update:model-value="onCredentialChange"
+          />
           <span class="field-hint">
             凭据在「凭据」页集中管理，编辑连接身份不会修改凭据秘密。
             <RouterLink to="/credentials?new=1">前往创建凭据</RouterLink>
           </span>
-        </label>
+        </div>
         <label class="field span-2">
           <span class="field-label">初始化脚本</span>
           <textarea

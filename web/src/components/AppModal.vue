@@ -39,7 +39,7 @@ function onKeydown(event: KeyboardEvent) {
   }
   if (event.key !== 'Tab' || !panel.value) return
   const focusable = panel.value.querySelectorAll<HTMLElement>(
-    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    'button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
   )
   if (focusable.length === 0) {
     // busy 时所有操作可能都被禁用：把焦点留在对话框内
