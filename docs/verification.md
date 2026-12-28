@@ -23,12 +23,12 @@
 | 设置页全宽与响应式布局（直接操作可见浏览器，独立实例） | 通过：1912×867 下 `.settings-view` 宽 1682px、全宽卡片 621/1049/1682px 且无 `max-width`；状态/服务设置、运行时、只读与底部区域列数正确；容器查询在 900×680 与 390×844 下按断点折叠（390×844 全部单列）且无横向溢出；令牌揭示与运行时保存/校验/恢复通过；详见下文「管理台 Calm UI 与交互验收」。 |
 | 任务页分栏预览与列头筛选（直接操作可见浏览器，独立实例） | 通过：桌面列表卡与预览区约 1:1（380/379px），预览内命令与输出约 2:3（673/1009px），命令面板底部只显示目的；筛选位于主机/终端/状态列头（3 个 `ColumnFilter`），顶部仅跨列搜索与操作组；键盘 Enter 选中第二行切换预览并关闭「查看最新」；容器 ≤760px 下页面自然滚动、命令/输出上下堆叠；详见下文「管理台 Calm UI 与交互验收」。 |
 | `go test ./internal/sshx ./internal/store -count=3` | 三轮通过，无 flake。 |
-| 六平台交叉编译（windows/linux/darwin × amd64/arm64） | 全部成功，产物为 `dist/<平台>-<架构>/agent-ssh-proxy[.exe]`（既有构建记录；前端重构后未重跑交叉编译，后端 Go 包由 `go test ./... -count=1` 覆盖）。 |
+| 六平台交叉编译（windows/linux/darwin × amd64/arm64） | 通过：`v0.7.0` 发版流水线在 GitHub 上实际完成六平台构建，产物为 `dist/<平台>-<架构>/agent-ssh-proxy[.exe]`（`--all`）。 |
 | 产物命名校验（release 流水线步骤的本地等价逻辑） | 通过：正确命名接受；平台后缀、版本号后缀、空产物均拒绝。该步骤只在 tag 发版流水线执行，已在 GitHub 实际运行通过。 |
 | 版本注入（`-ldflags -X agent-ssh-proxy/internal/core.Version=...`） | 通过：注入构建的启动横幅显示测试版本值；不注入时启动横幅与 `/healthz` 显示 `core.Version` 的当前值。`--version` 直接读取 `core.Version` 输出 `agent-ssh-proxy <版本>`。 |
 | 命令行只读动作（临时构建二进制实测，不覆盖 `dist/` 产物） | 通过：`--help` 与 `-h` 在 stdout 输出中文双横线用法并退出 0；`--version` 输出 `agent-ssh-proxy <版本>` 退出 0 且不创建 `--data-dir`；`--print-token --data-dir <已有令牌目录>` 仅输出令牌一行、退出 0 且目录无新增/修改文件；缺失数据目录报中文错误退出 1 且不创建目录；未知参数输出中文前缀与用法退出 1。 |
-| CHANGELOG 版本段落提取（`release.yml` 的 awk 逻辑） | 通过：最新版本段落提取非空并作为 Release 正文；不存在的版本提取为空。 |
-| GitHub Release 流水线整体 | 通过：已有 `v*` tag 已在 GitHub 真实发版（commit `69e2a89`，Release workflow 运行约 3m00s 成功）——tag 在 main 校验、版本一致性校验、CHANGELOG 段落提取、六平台构建（`--all`）、命名校验、逐平台 zip 内容校验、Release 创建全部通过；Release 正文为对应 CHANGELOG 段落，附件为 6 个 `agent-ssh-proxy-<平台>-<架构>.zip`（均 `uploaded`，约 5.51–6.12 MB），`releases/latest` 指向该 tag。 |
+| CHANGELOG 版本段落提取（`release.yml` 的 awk 逻辑） | 通过：`0.7.0` 段落提取非空并作为 `v0.7.0` Release 正文；不存在的版本提取为空。 |
+| GitHub Release 流水线整体 | 通过：`v0.7.0` 已在 GitHub 真实发版（tag `v0.7.0`，提交 `f2791af`，Release workflow run `52220072663` 约 3m02s 成功）——tag 在 main 校验、版本一致性校验（`core.Version` = tag 版本）、CHANGELOG 段落提取、六平台构建（`--all`）、命名校验、逐平台 zip、Release 创建全部通过；Release 正文为 CHANGELOG `0.7.0` 段落，附件为 6 个 `agent-ssh-proxy-<平台>-<架构>.zip`（均 `uploaded`，约 5.52–6.13 MB），`releases/latest` 指向 `v0.7.0`。 |
 | `scripts/smoke.mjs` | 34/34 项检查通过（独立数据目录实例，端口 18081），含 SSE 鉴权、事件流响应头、REST 变更触发事件、`Last-Event-ID` 补发与 `resync`、CRUD、引用约束、审计与 MCP。 |
 | 管理台实时更新、重连与 `resync`（真实浏览器，独立数据目录实例） | 通过：REST 写入实时驱动主机、凭据、审计、设置页面更新与删除；设置草稿在外部更新时保持；未登录页面不连接 `/api/events`；服务重启后顶栏显示连接中断、自动重连恢复并经 `resync` 继续接收事件。 |
 | Go 服务入口测试 | 通过：回环地址判定、默认数据目录（`os.UserConfigDir` 拼接）、`--data-dir` 覆盖、令牌/主密钥复用、损坏秘密文件不被覆盖；中文帮助（双横线参数名、不出现单横线误展示、`--help`/`-h` 输出到 stdout 且退出码 0）、未知参数中文提示与用法并非零退出、`--version`（输出含 `core.Version`、不产生文件、优先于 `--print-token`）、`--print-token`（精确输出已有令牌且不创建/修改文件、与 `--data-dir` 组合、缺失令牌或数据目录报错且不创建、损坏令牌报错且不覆盖、错误不回显令牌内容）、`explicitAutostartArgs` 忽略退出类参数。 |
