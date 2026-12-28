@@ -80,10 +80,13 @@ onBeforeUnmount(() => {
       :open="sidebarOpen"
       :collapsed="sidebarCollapsed"
       @close="sidebarOpen = false"
-      @toggle-collapse="sidebarCollapsed = !sidebarCollapsed"
     />
     <div class="app-main">
-      <AppTopbar @toggle-menu="sidebarOpen = !sidebarOpen" />
+      <AppTopbar
+        :collapsed="sidebarCollapsed"
+        @toggle-menu="sidebarOpen = !sidebarOpen"
+        @toggle-collapse="sidebarCollapsed = !sidebarCollapsed"
+      />
       <main class="app-content" data-testid="page-content">
         <RouterView v-slot="{ Component }">
           <Transition name="route-fade" mode="out-in">
@@ -102,8 +105,12 @@ onBeforeUnmount(() => {
 .app-shell {
   display: grid;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   grid-template-areas: "sidebar main";
-  min-height: 100dvh;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+  transition: grid-template-columns var(--dur-2) var(--ease);
 }
 
 .app-shell.is-collapsed {
@@ -115,7 +122,9 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: 100dvh;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
 }
 
 @media (max-width: 900px) and (min-width: 621px) {

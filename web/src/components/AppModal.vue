@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { X } from 'lucide-vue-next'
 
 const props = withDefaults(
@@ -9,21 +9,24 @@ const props = withDefaults(
     subtitle?: string
     size?: 'sm' | 'md' | 'lg'
     closeOnBackdrop?: boolean
+    busy?: boolean
   }>(),
-  { subtitle: '', size: 'md', closeOnBackdrop: true },
+  { subtitle: '', size: 'md', closeOnBackdrop: true, busy: false },
 )
 
 const emit = defineEmits<{ close: [] }>()
 
+const titleId = useId()
 const panel = ref<HTMLElement | null>(null)
 let previousFocus: HTMLElement | null = null
 
 function close() {
+  if (props.busy) return
   emit('close')
 }
 
 function onBackdrop(event: MouseEvent) {
-  if (!props.closeOnBackdrop) return
+  if (!props.closeOnBackdrop || props.busy) return
   if (event.target === event.currentTarget) close()
 }
 
@@ -31,13 +34,19 @@ function onKeydown(event: KeyboardEvent) {
   if (!props.open) return
   if (event.key === 'Escape') {
     event.preventDefault()
-    close()
+    if (!props.busy) close()
+    return
   }
   if (event.key !== 'Tab' || !panel.value) return
   const focusable = panel.value.querySelectorAll<HTMLElement>(
     'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
   )
-  if (focusable.length === 0) return
+  if (focusable.length === 0) {
+    // busy 时所有操作可能都被禁用：把焦点留在对话框内
+    event.preventDefault()
+    panel.value.focus()
+    return
+  }
   const first = focusable[0]
   const last = focusable[focusable.length - 1]
   if (event.shiftKey && document.activeElement === first) {
@@ -80,18 +89,25 @@ onBeforeUnmount(() => {
         <section
           ref="panel"
           class="modal-panel"
-          :class="`size-${size}`"
+          :class="[`size-${size}`, { 'is-busy': busy }]"
           role="dialog"
           aria-modal="true"
-          :aria-label="title"
+          :aria-labelledby="titleId"
+          :aria-busy="busy ? 'true' : undefined"
           tabindex="-1"
         >
           <header class="modal-header">
             <div class="modal-heading">
-              <h2>{{ title }}</h2>
+              <h2 :id="titleId">{{ title }}</h2>
               <p v-if="subtitle">{{ subtitle }}</p>
             </div>
-            <button type="button" class="icon-btn icon-btn-sm modal-close" aria-label="关闭" @click="close">
+            <button
+              type="button"
+              class="icon-btn icon-btn-sm modal-close"
+              aria-label="关闭"
+              :disabled="busy"
+              @click="close"
+            >
               <X :size="15" :stroke-width="1.6" />
             </button>
           </header>

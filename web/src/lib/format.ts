@@ -24,19 +24,19 @@ function parse(value?: string | null): Date | null {
 
 export function formatDateTime(value?: string | null): string {
   const date = parse(value)
-  if (!date) return '—'
+  if (!date) return '-'
   return dateTimeFormatter.format(date)
 }
 
 export function formatShortDateTime(value?: string | null): string {
   const date = parse(value)
-  if (!date) return '—'
+  if (!date) return '-'
   return dateFormatter.format(date)
 }
 
 export function relativeTime(value?: string | null): string {
   const date = parse(value)
-  if (!date) return '—'
+  if (!date) return '-'
   const diff = Date.now() - date.getTime()
   const abs = Math.abs(diff)
   const future = diff < 0
@@ -51,12 +51,12 @@ export function relativeTime(value?: string | null): string {
 }
 
 export function shortId(id?: string | null, length = 8): string {
-  if (!id) return '—'
+  if (!id) return '-'
   return id.length > length ? id.slice(0, length) : id
 }
 
 export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return '—'
+  if (!Number.isFinite(bytes) || bytes < 0) return '-'
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
@@ -64,10 +64,10 @@ export function formatBytes(bytes: number): string {
 
 export function formatDuration(start?: string | null, end?: string | null): string {
   const from = parse(start)
-  if (!from) return '—'
+  if (!from) return '-'
   const to = parse(end) ?? new Date()
   const ms = to.getTime() - from.getTime()
-  if (ms < 0) return '—'
+  if (ms < 0) return '-'
   if (ms < 1000) return '<1 秒'
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)} 秒`
   if (ms < 3_600_000) return `${Math.floor(ms / 60_000)} 分 ${Math.floor((ms % 60_000) / 1000)} 秒`

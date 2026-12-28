@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { Menu, ShieldCheck } from 'lucide-vue-next'
+import { Menu, PanelLeftClose, PanelLeftOpen, ShieldCheck, Waves } from 'lucide-vue-next'
+import SegmentedControl from './SegmentedControl.vue'
 import { health, healthCheckedAt, healthError, serviceOnline, serviceStatusLabel } from '../lib/health'
 import { streamStatus } from '../lib/realtime'
 import { motion, setMotion, setTheme, theme } from '../lib/theme'
+import { useFitLadder } from '../lib/fit'
 
-defineEmits<{ 'toggle-menu': [] }>()
+withDefaults(defineProps<{ collapsed?: boolean }>(), { collapsed: false })
+defineEmits<{ 'toggle-menu': []; 'toggle-collapse': [] }>()
 
 const route = useRoute()
 const title = computed(() => (route.meta.title as string | undefined) ?? '控制台')
@@ -31,16 +34,39 @@ const motionLabel = computed(() =>
   motion.value === 'reduced' ? '动效已降低，点击恢复标准动效' : '动效标准，点击降低动效',
 )
 
+const themeOptions: { value: string; label: string }[] = [
+  { value: 'dark', label: '暗' },
+  { value: 'light', label: '亮' },
+]
+
+function onThemeChange(value: string) {
+  if (value === 'dark' || value === 'light') setTheme(value)
+}
+
 function toggleMotion() {
   setMotion(motion.value === 'reduced' ? 'full' : 'reduced')
 }
+
+// 顶栏按实测宽度在 L0–L4 间降级（不换行），各级样式见下方 [data-level] 规则
+const topbarEl = ref<HTMLElement | null>(null)
+useFitLadder(topbarEl, { maxLevel: 4 })
 </script>
 
 <template>
-  <header class="topbar">
+  <header ref="topbarEl" class="topbar">
     <div class="topbar-left">
       <button type="button" class="icon-btn menu-btn" aria-label="打开导航" @click="$emit('toggle-menu')">
-        <Menu :size="17" :stroke-width="1.6" />
+        <Menu :size="17" :stroke-width="1.6" aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        class="icon-btn collapse-btn"
+        :aria-label="collapsed ? '展开导航' : '折叠导航'"
+        :title="collapsed ? '展开导航' : '折叠导航'"
+        @click="$emit('toggle-collapse')"
+      >
+        <PanelLeftOpen v-if="collapsed" :size="16" :stroke-width="1.6" aria-hidden="true" />
+        <PanelLeftClose v-else :size="16" :stroke-width="1.6" aria-hidden="true" />
       </button>
       <div class="crumb">
         <span class="crumb-root">Agent SSH Proxy</span>
@@ -54,6 +80,7 @@ function toggleMotion() {
         class="pill conn-chip"
         :class="{ offline: !online, reconnecting }"
         :title="chipTitle"
+        :aria-label="chipTitle"
       >
         <span class="pill-dot" aria-hidden="true" />
         <span class="conn-label">{{ healthLabel }}</span>
@@ -61,30 +88,17 @@ function toggleMotion() {
       </div>
 
       <div class="pill secure-chip" title="API 请求使用 Bearer 令牌，仅保存在当前标签页" aria-label="令牌已启用">
-        <ShieldCheck :size="12" :stroke-width="1.6" />
+        <ShieldCheck :size="12" :stroke-width="1.6" aria-hidden="true" />
         <span class="secure-text">令牌已启用</span>
       </div>
 
-      <div class="segmented theme-seg" role="group" aria-label="界面主题">
-        <button
-          type="button"
-          class="seg-btn"
-          :class="{ 'is-active': theme === 'dark' }"
-          :aria-pressed="theme === 'dark'"
-          @click="setTheme('dark')"
-        >
-          暗
-        </button>
-        <button
-          type="button"
-          class="seg-btn"
-          :class="{ 'is-active': theme === 'light' }"
-          :aria-pressed="theme === 'light'"
-          @click="setTheme('light')"
-        >
-          亮
-        </button>
-      </div>
+      <SegmentedControl
+        class="theme-seg"
+        :model-value="theme"
+        :options="themeOptions"
+        :ariaLabel="'界面主题'"
+        @update:model-value="onThemeChange"
+      />
 
       <button
         type="button"
@@ -93,7 +107,10 @@ function toggleMotion() {
         :title="motionLabel"
         @click="toggleMotion"
       >
-        <span class="motion-prefix">动效 · </span>{{ motion === 'reduced' ? '降低' : '标准' }}
+        <Waves class="motion-icon" :size="14" :stroke-width="1.6" aria-hidden="true" />
+        <span class="motion-text"
+          ><span class="motion-prefix">动效 · </span>{{ motion === 'reduced' ? '降低' : '标准' }}</span
+        >
       </button>
     </div>
   </header>
@@ -104,6 +121,7 @@ function toggleMotion() {
   position: sticky;
   top: 0;
   z-index: 30;
+  flex: none;
   height: var(--topbar-h);
   display: flex;
   align-items: center;
@@ -112,13 +130,14 @@ function toggleMotion() {
   padding: 0 16px;
   background: var(--surface-1);
   border-bottom: 1px solid var(--line-1);
+  min-width: 0;
 }
 
 .topbar-left {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   min-width: 0;
 }
 
@@ -134,12 +153,20 @@ function toggleMotion() {
   display: none;
 }
 
+.collapse-btn {
+  color: var(--text-2);
+}
+
+.collapse-btn:hover:not(:disabled) {
+  color: var(--text-1);
+}
+
 .crumb {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-width: 0;
   font-size: 12px;
+  white-space: nowrap;
 }
 
 .crumb-root {
@@ -155,8 +182,6 @@ function toggleMotion() {
   color: var(--text-1);
   font-weight: 600;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .conn-chip {
@@ -203,13 +228,14 @@ function toggleMotion() {
   flex: none;
 }
 
-.theme-seg .seg-btn {
+.theme-seg :deep(.seg-btn) {
   padding: 0 9px;
 }
 
 .motion-chip {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 3px;
   height: 24px;
   padding: 0 8px;
@@ -236,25 +262,108 @@ function toggleMotion() {
   transform: scale(0.97);
 }
 
+.motion-icon {
+  display: none;
+  flex: none;
+}
+
+.motion-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+/* ---------- 响应式阶梯（L0 完整 → L4 最紧凑，最后一级作为兜底不溢出） ---------- */
+
+/* L1：收紧内边距与间距，隐藏「动效 · 」前缀 */
+.topbar[data-level="1"],
+.topbar[data-level="2"],
+.topbar[data-level="3"],
+.topbar[data-level="4"] {
+  padding: 0 12px;
+  gap: 8px;
+}
+
+.topbar[data-level="1"] .topbar-right,
+.topbar[data-level="2"] .topbar-right,
+.topbar[data-level="3"] .topbar-right,
+.topbar[data-level="4"] .topbar-right {
+  gap: 4px;
+}
+
+.topbar[data-level="1"] .motion-prefix,
+.topbar[data-level="2"] .motion-prefix,
+.topbar[data-level="3"] .motion-prefix,
+.topbar[data-level="4"] .motion-prefix {
+  display: none;
+}
+
+/* L2：安全胶囊收为盾牌图标；隐藏面包屑根与版本号 */
+.topbar[data-level="2"] .crumb-root,
+.topbar[data-level="2"] .crumb-sep,
+.topbar[data-level="3"] .crumb-root,
+.topbar[data-level="3"] .crumb-sep,
+.topbar[data-level="4"] .crumb-root,
+.topbar[data-level="4"] .crumb-sep {
+  display: none;
+}
+
+.topbar[data-level="2"] .conn-version,
+.topbar[data-level="3"] .conn-version,
+.topbar[data-level="4"] .conn-version {
+  display: none;
+}
+
+.topbar[data-level="2"] .secure-text,
+.topbar[data-level="3"] .secure-text,
+.topbar[data-level="4"] .secure-text {
+  display: none;
+}
+
+.topbar[data-level="2"] .secure-chip,
+.topbar[data-level="3"] .secure-chip,
+.topbar[data-level="4"] .secure-chip {
+  width: 24px;
+  padding: 0;
+  justify-content: center;
+}
+
+/* L3：连接状态只留圆点；动效胶囊只留图标 */
+.topbar[data-level="3"] .conn-label,
+.topbar[data-level="4"] .conn-label {
+  display: none;
+}
+
+.topbar[data-level="3"] .conn-chip,
+.topbar[data-level="4"] .conn-chip {
+  width: 24px;
+  padding: 0;
+  justify-content: center;
+}
+
+.topbar[data-level="3"] .motion-text,
+.topbar[data-level="4"] .motion-text {
+  display: none;
+}
+
+.topbar[data-level="3"] .motion-icon,
+.topbar[data-level="4"] .motion-icon {
+  display: inline-block;
+}
+
+.topbar[data-level="3"] .motion-chip,
+.topbar[data-level="4"] .motion-chip {
+  width: 24px;
+  padding: 0;
+}
+
+/* L4：隐藏面包屑，顶栏保留菜单、状态点、安全图标、主题与动效 */
+.topbar[data-level="4"] .crumb {
+  display: none;
+}
+
 @media (max-width: 900px) {
-  .secure-text {
-    display: none;
-  }
-  .secure-chip {
-    width: 24px;
-    padding: 0;
-    justify-content: center;
-  }
-}
-
-@media (max-width: 760px) {
-  .conn-version {
-    display: none;
-  }
-}
-
-@media (max-width: 680px) {
-  .motion-prefix {
+  .collapse-btn {
     display: none;
   }
 }
@@ -273,18 +382,11 @@ function toggleMotion() {
   .conn-label {
     max-width: 72px;
   }
-  .theme-seg .seg-btn {
+  .theme-seg :deep(.seg-btn) {
     padding: 0 8px;
   }
   .motion-chip {
     padding: 0 6px;
-  }
-}
-
-@media (max-width: 540px) {
-  .crumb-root,
-  .crumb-sep {
-    display: none;
   }
 }
 </style>

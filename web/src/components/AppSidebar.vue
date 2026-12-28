@@ -1,24 +1,18 @@
 <script setup lang="ts">
-import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import {
-  Activity,
   KeyRound,
   LayoutDashboard,
   ListChecks,
-  PanelLeftClose,
-  PanelLeftOpen,
   ScrollText,
   Server,
   Settings2,
   SquareTerminal,
   X,
 } from 'lucide-vue-next'
-import { health, healthError, serviceOnline, serviceStatusTitle } from '../lib/health'
-import { streamStatus } from '../lib/realtime'
 
 withDefaults(defineProps<{ open: boolean; collapsed?: boolean }>(), { collapsed: false })
-defineEmits<{ close: []; 'toggle-collapse': [] }>()
+defineEmits<{ close: [] }>()
 
 const route = useRoute()
 
@@ -36,21 +30,6 @@ function isActive(to: string): boolean {
   if (to === '/tasks') return route.path === '/tasks' || route.path.startsWith('/tasks/')
   return route.path === to || route.path.startsWith(`${to}/`)
 }
-
-const online = serviceOnline
-const statusTitle = serviceStatusTitle
-const version = computed(() => health.value?.version ?? '')
-const statusDetail = computed(() => {
-  if (streamStatus.value === 'reconnecting') return '正在自动重连实时事件流…'
-  if (streamStatus.value === 'connecting') return '正在建立实时连接…'
-  if (streamStatus.value === 'offline') return '请登录后连接服务'
-  if (healthError.value) return '健康检查失败'
-  return version.value ? `v${version.value.replace(/^v/, '')}` : '实时事件流已连接'
-})
-const statusTip = computed(() => `${statusTitle.value} · ${statusDetail.value}`)
-const reconnecting = computed(
-  () => streamStatus.value === 'reconnecting' || streamStatus.value === 'connecting',
-)
 </script>
 
 <template>
@@ -58,22 +37,11 @@ const reconnecting = computed(
   <aside class="sidebar" :class="{ open, 'is-collapsed': collapsed }">
     <div class="brand">
       <div class="brand-mark" role="img" aria-label="Agent SSH Proxy" title="Agent SSH Proxy">
-        <Activity :size="13" :stroke-width="2" />
+        <SquareTerminal :size="13" :stroke-width="2" />
       </div>
       <div class="brand-text">
         <strong>Agent SSH Proxy</strong>
-        <span>运维控制台</span>
       </div>
-      <button
-        type="button"
-        class="icon-btn icon-btn-sm collapse-btn"
-        :aria-label="collapsed ? '展开导航' : '折叠导航'"
-        :title="collapsed ? '展开导航' : '折叠导航'"
-        @click="$emit('toggle-collapse')"
-      >
-        <PanelLeftOpen v-if="collapsed" :size="15" :stroke-width="1.6" />
-        <PanelLeftClose v-else :size="15" :stroke-width="1.6" />
-      </button>
       <button type="button" class="icon-btn icon-btn-sm sidebar-close" aria-label="关闭导航" @click="$emit('close')">
         <X :size="16" :stroke-width="1.6" />
       </button>
@@ -98,13 +66,6 @@ const reconnecting = computed(
     </nav>
 
     <div class="sidebar-foot">
-      <div class="side-status" :class="{ offline: !online, reconnecting }" :title="statusTip" :aria-label="statusTip">
-        <span class="dot" aria-hidden="true" />
-        <div class="side-status-text">
-          <strong>{{ statusTitle }}</strong>
-          <span>{{ statusDetail }}</span>
-        </div>
-      </div>
       <p class="side-note">所有操作均记录审计日志<br />令牌仅保存在当前标签页</p>
     </div>
   </aside>
@@ -123,13 +84,15 @@ const reconnecting = computed(
   border-right: 1px solid var(--line-1);
   z-index: 40;
   overflow: hidden;
+  transition: width var(--dur-2) var(--ease);
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 0;
   padding: 12px 8px 10px 12px;
+  transition: padding var(--dur-2) var(--ease);
 }
 
 .brand-mark {
@@ -146,10 +109,19 @@ const reconnecting = computed(
 
 .brand-text {
   min-width: 0;
-  flex: 1;
+  flex: 0 1 auto;
+  max-width: 140px;
+  margin-left: 6px;
   display: flex;
-  flex-direction: column;
+  align-items: center;
   line-height: 1.25;
+  overflow: hidden;
+  white-space: nowrap;
+  opacity: 1;
+  transition:
+    max-width var(--dur-2) var(--ease),
+    margin-left var(--dur-2) var(--ease),
+    opacity var(--dur-2) var(--ease);
 }
 
 .brand-text strong {
@@ -160,22 +132,6 @@ const reconnecting = computed(
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.brand-text span {
-  margin-top: 2px;
-  font-size: 10px;
-  letter-spacing: 0.04em;
-  color: var(--text-3);
-  white-space: nowrap;
-}
-
-.collapse-btn {
-  color: var(--text-3);
-}
-
-.collapse-btn:hover:not(:disabled) {
-  color: var(--text-1);
 }
 
 .sidebar-close {
@@ -192,21 +148,29 @@ const reconnecting = computed(
 
 .nav-label {
   margin: 8px 9px 6px;
+  max-height: 16px;
+  overflow: hidden;
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text-3);
+  opacity: 1;
+  transition:
+    max-height var(--dur-2) var(--ease),
+    margin var(--dur-2) var(--ease),
+    opacity var(--dur-2) var(--ease);
 }
 
 .nav-item {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 0;
   height: 30px;
   padding: 0 9px;
   margin-bottom: 2px;
   border-radius: var(--radius-pill);
+  overflow: hidden;
   color: var(--text-2);
   font-size: 12.5px;
   font-weight: 600;
@@ -215,7 +179,8 @@ const reconnecting = computed(
   white-space: nowrap;
   transition:
     background-color var(--dur-2) var(--ease),
-    color var(--dur-2) var(--ease);
+    color var(--dur-2) var(--ease),
+    padding var(--dur-2) var(--ease);
 }
 
 .nav-item:hover {
@@ -238,123 +203,78 @@ const reconnecting = computed(
 
 .nav-text {
   flex: none;
+  max-width: 140px;
+  margin-left: 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  opacity: 1;
+  transition:
+    max-width var(--dur-2) var(--ease),
+    margin-left var(--dur-2) var(--ease),
+    opacity var(--dur-2) var(--ease);
 }
 
 .sidebar-foot {
   padding: 10px;
   border-top: 1px solid var(--line-1);
-}
-
-.side-status {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 8px 9px;
-  border-radius: var(--radius-12);
-  background: var(--surface-2);
-  border: 1px solid var(--line-1);
-}
-
-.side-status .dot {
-  width: 6px;
-  height: 6px;
-  flex: none;
-  border-radius: var(--radius-pill);
-  background: var(--success);
-}
-
-.side-status.offline .dot {
-  background: var(--danger);
-}
-
-.side-status.reconnecting .dot {
-  background: var(--accent);
-}
-
-.side-status-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  line-height: 1.35;
-}
-
-.side-status strong {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--text-1);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.side-status-text span {
-  font-size: 10px;
-  color: var(--text-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  transition:
+    padding var(--dur-2) var(--ease),
+    border-color var(--dur-2) var(--ease);
 }
 
 .side-note {
-  margin: 8px 3px 0;
+  margin: 0 3px;
+  max-height: 40px;
+  overflow: hidden;
   font-size: 10px;
   line-height: 1.55;
   color: var(--text-3);
+  opacity: 1;
+  transition:
+    max-height var(--dur-2) var(--ease),
+    margin var(--dur-2) var(--ease),
+    opacity var(--dur-2) var(--ease);
 }
 
 .sidebar-backdrop {
   display: none;
 }
 
-/* 桌面可折叠图标栏（>900px） */
+/* 桌面可折叠图标栏（>900px）：宽度与内层文字/状态同步过渡 */
 @media (min-width: 901px) {
   .sidebar.is-collapsed {
     width: var(--sidebar-w-collapsed);
   }
   .sidebar.is-collapsed .brand {
-    flex-direction: column;
-    gap: 6px;
-    padding: 10px 8px 8px;
+    padding: 12px 15px 10px;
   }
   .sidebar.is-collapsed .brand-text {
-    display: none;
-  }
-  .sidebar.is-collapsed .collapse-btn {
+    max-width: 0;
     margin-left: 0;
-  }
-  .sidebar.is-collapsed .nav {
-    padding: 4px 10px 8px;
+    opacity: 0;
   }
   .sidebar.is-collapsed .nav-label {
-    display: none;
+    max-height: 0;
+    margin-top: 0;
+    margin-bottom: 0;
+    opacity: 0;
   }
   .sidebar.is-collapsed .nav-item {
-    justify-content: center;
-    width: 32px;
-    padding: 0;
-    margin-left: auto;
-    margin-right: auto;
+    padding: 0 8.5px;
   }
   .sidebar.is-collapsed .nav-text {
-    display: none;
+    max-width: 0;
+    margin-left: 0;
+    opacity: 0;
   }
   .sidebar.is-collapsed .sidebar-foot {
-    display: flex;
-    justify-content: center;
-    padding: 8px 10px 10px;
-  }
-  .sidebar.is-collapsed .side-status {
-    width: 26px;
-    height: 26px;
-    padding: 0;
-    justify-content: center;
-  }
-  .sidebar.is-collapsed .side-status-text {
-    display: none;
+    padding: 0 10px;
+    border-top-color: transparent;
   }
   .sidebar.is-collapsed .side-note {
-    display: none;
+    max-height: 0;
+    margin: 0;
+    opacity: 0;
   }
 }
 
@@ -364,54 +284,35 @@ const reconnecting = computed(
     width: var(--sidebar-w-collapsed);
   }
   .sidebar .brand {
-    flex-direction: column;
-    gap: 6px;
-    padding: 10px 8px 8px;
+    padding: 12px 15px 10px;
   }
   .sidebar .brand-text {
-    display: none;
-  }
-  .sidebar .collapse-btn {
-    display: none;
-  }
-  .sidebar .nav {
-    padding: 4px 10px 8px;
+    max-width: 0;
+    margin-left: 0;
+    opacity: 0;
   }
   .sidebar .nav-label {
-    display: none;
+    max-height: 0;
+    margin-top: 0;
+    margin-bottom: 0;
+    opacity: 0;
   }
   .sidebar .nav-item {
-    justify-content: center;
-    width: 32px;
-    padding: 0;
-    margin-left: auto;
-    margin-right: auto;
+    padding: 0 8.5px;
   }
   .sidebar .nav-text {
-    display: none;
+    max-width: 0;
+    margin-left: 0;
+    opacity: 0;
   }
   .sidebar .sidebar-foot {
-    display: flex;
-    justify-content: center;
-    padding: 8px 10px 10px;
-  }
-  .sidebar .side-status {
-    width: 26px;
-    height: 26px;
-    padding: 0;
-    justify-content: center;
-  }
-  .sidebar .side-status-text {
-    display: none;
+    padding: 0 10px;
+    border-top-color: transparent;
   }
   .sidebar .side-note {
-    display: none;
-  }
-}
-
-@media (max-width: 900px) {
-  .collapse-btn {
-    display: none;
+    max-height: 0;
+    margin: 0;
+    opacity: 0;
   }
 }
 

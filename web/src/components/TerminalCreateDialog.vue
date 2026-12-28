@@ -71,6 +71,7 @@ function submit() {
     title="新建终端"
     subtitle="终端基于连接身份创建；创建前会测试连接，并由您确认主机指纹。"
     size="md"
+    :busy="pending"
     @close="emit('close')"
   >
     <form class="form-stack" @submit.prevent="submit">
@@ -121,7 +122,7 @@ function submit() {
       <p v-if="localError || error" class="field-error" role="alert">{{ localError || error }}</p>
 
       <div class="form-actions">
-        <button type="button" class="btn btn-ghost" @click="emit('close')">取消</button>
+        <button type="button" class="btn btn-ghost" :disabled="pending" @click="emit('close')">取消</button>
         <button type="submit" class="btn btn-primary" :disabled="pending || profiles.length === 0">
           <Loader2 v-if="pending" :size="14" class="spin" />
           <SquareTerminal v-else :size="14" />

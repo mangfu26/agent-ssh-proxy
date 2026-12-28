@@ -127,6 +127,7 @@ function submit() {
     :title="isEdit ? '编辑凭据' : '新建凭据'"
     subtitle="秘密只在上传时传输，服务端不会回传已保存的秘密内容。"
     size="md"
+    :busy="pending"
     @close="emit('close')"
   >
     <form class="form-stack" @submit.prevent="submit">
@@ -143,6 +144,7 @@ function submit() {
             class="type-card"
             :class="{ selected: type === 'password' }"
             :aria-pressed="type === 'password'"
+            :disabled="pending"
             @click="selectType('password')"
           >
             <LockKeyhole :size="16" />
@@ -156,6 +158,7 @@ function submit() {
             class="type-card"
             :class="{ selected: type === 'private_key' }"
             :aria-pressed="type === 'private_key'"
+            :disabled="pending"
             @click="selectType('private_key')"
           >
             <FileKey2 :size="16" />
@@ -206,7 +209,7 @@ function submit() {
             <span v-if="!isEdit || typeChanged" class="req">*</span>
           </span>
           <div class="key-upload">
-            <button type="button" class="btn btn-ghost btn-sm" @click="fileInput?.click()">
+            <button type="button" class="btn btn-ghost btn-sm" :disabled="pending" @click="fileInput?.click()">
               <Upload :size="13" /> 上传私钥文件
             </button>
             <input
@@ -279,7 +282,7 @@ function submit() {
       <p v-if="localError || error" class="field-error" role="alert">{{ localError || error }}</p>
 
       <div class="form-actions">
-        <button type="button" class="btn btn-ghost" @click="emit('close')">取消</button>
+        <button type="button" class="btn btn-ghost" :disabled="pending" @click="emit('close')">取消</button>
         <button type="submit" class="btn btn-primary" :disabled="pending">
           <Loader2 v-if="pending" :size="14" class="spin" />
           <Save v-else :size="14" />
@@ -312,12 +315,16 @@ function submit() {
     color var(--dur-2) var(--ease),
     transform var(--dur-1) var(--ease);
 }
-.type-card:hover {
+.type-card:hover:not(:disabled) {
   border-color: var(--line-3);
   color: var(--text-1);
 }
-.type-card:active {
+.type-card:active:not(:disabled) {
   transform: scale(0.97);
+}
+.type-card:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
 }
 .type-card svg {
   flex-shrink: 0;

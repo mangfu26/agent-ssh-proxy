@@ -398,25 +398,32 @@ async function download() {
       </div>
     </header>
 
-    <div class="output-body" ref="scrollEl" @scroll.passive="onScroll">
-      <div v-if="isPending" class="output-loading">
-        <Loader2 :size="16" class="spin" />
-        <span>正在读取输出…</span>
-      </div>
-      <div v-else-if="!taskId" class="output-empty">
-        <ScrollText :size="20" />
-        <p>{{ emptyHint ?? '选择任务后在此查看执行输出。' }}</p>
-      </div>
-      <div v-else-if="error" class="output-error">
-        <p>{{ error }}</p>
-        <button type="button" class="btn btn-sm btn-ghost" @click="reload">重试</button>
-      </div>
-      <pre v-else-if="displayText" class="output-pre">{{ displayText }}</pre>
-      <div v-else class="output-empty">
-        <ScrollText :size="20" />
-        <p>暂无输出。任务执行后将在此增量显示，输出不会被 ANSI 控制符干扰。</p>
-        <span v-if="active" class="output-waiting"><Loader2 :size="12" class="spin" /> 等待输出…</span>
-      </div>
+    <div
+      class="output-body"
+      ref="scrollEl"
+      :aria-busy="isPending ? 'true' : undefined"
+      @scroll.passive="onScroll"
+    >
+      <Transition name="switch">
+        <div v-if="isPending" key="pending" class="output-skeleton" aria-hidden="true">
+          <span v-for="n in 7" :key="n" class="skeleton-line"></span>
+        </div>
+        <div v-else-if="!taskId" key="no-task" class="output-empty">
+          <ScrollText :size="20" />
+          <p>{{ emptyHint ?? '选择任务后在此查看执行输出。' }}</p>
+        </div>
+        <div v-else-if="error" key="error" class="output-error">
+          <p>{{ error }}</p>
+          <button type="button" class="btn btn-sm btn-ghost" @click="reload">重试</button>
+        </div>
+        <pre v-else-if="displayText" key="output" class="output-pre">{{ displayText }}</pre>
+        <div v-else key="empty" class="output-empty">
+          <ScrollText :size="20" />
+          <p>暂无输出。任务执行后将在此增量显示，输出不会被 ANSI 控制符干扰。</p>
+          <span v-if="active" class="output-waiting"><Loader2 :size="12" class="spin" /> 等待输出…</span>
+        </div>
+      </Transition>
+      <span v-if="isPending" class="sr-only" role="status">正在读取输出…</span>
     </div>
 
     <footer class="output-foot">
@@ -512,8 +519,53 @@ async function download() {
   tab-size: 4;
 }
 
+.output-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 156px;
+}
+.output-skeleton .skeleton-line {
+  height: 14px;
+  flex: none;
+}
+.output-skeleton .skeleton-line:nth-child(7n + 1) {
+  width: 92%;
+}
+.output-skeleton .skeleton-line:nth-child(7n + 2) {
+  width: 64%;
+}
+.output-skeleton .skeleton-line:nth-child(7n + 3) {
+  width: 86%;
+}
+.output-skeleton .skeleton-line:nth-child(7n + 4) {
+  width: 60%;
+}
+.output-skeleton .skeleton-line:nth-child(7n + 5) {
+  width: 78%;
+}
+.output-skeleton .skeleton-line:nth-child(7n + 6) {
+  width: 68%;
+}
+.output-skeleton .skeleton-line:nth-child(7n + 7) {
+  width: 60%;
+}
+
+/* 骨架 → 输出内容：整体淡入 + 上移 4px（不逐行 stagger） */
+.switch-enter-active {
+  transition:
+    opacity var(--dur-2) var(--ease),
+    transform var(--dur-2) var(--ease);
+}
+.switch-leave-active {
+  display: none;
+}
+.switch-enter-from {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
 .output-empty,
-.output-loading,
 .output-error {
   min-height: 160px;
   display: flex;
@@ -526,8 +578,7 @@ async function download() {
   font-size: 12px;
   line-height: 1.6;
 }
-.output-empty svg,
-.output-loading svg {
+.output-empty svg {
   color: var(--text-3);
 }
 .output-empty p,

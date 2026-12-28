@@ -23,7 +23,13 @@ const icons = {
             <p class="toast-title">{{ item.title }}</p>
             <p v-if="item.message" class="toast-message">{{ item.message }}</p>
           </div>
-          <button type="button" class="toast-close" aria-label="关闭通知" @click="dismissToast(item.id)">
+          <button
+            type="button"
+            class="toast-close"
+            aria-label="关闭通知"
+            title="关闭通知"
+            @click="dismissToast(item.id)"
+          >
             <X :size="12" :stroke-width="1.8" />
           </button>
         </div>
@@ -127,7 +133,7 @@ const icons = {
   border: 0;
   border-radius: var(--radius-pill);
   background: transparent;
-  color: var(--text-3);
+  color: var(--text-2);
   cursor: pointer;
   transition:
     background-color var(--dur-2) var(--ease),

@@ -8,7 +8,6 @@ import {
   KeyRound,
   Loader2,
   LockKeyhole,
-  Orbit,
   PlugZap,
   ShieldCheck,
   TerminalSquare,
@@ -77,14 +76,14 @@ async function submit() {
 
       <div class="form-head">
         <h2>连接服务</h2>
-        <p>输入管理员提供的访问令牌以解锁控制台。</p>
+        <p>使用管理员提供的访问令牌登录。</p>
       </div>
 
       <div v-if="currentAuthed" class="notice info authed-note">
         <ShieldCheck :size="15" />
         <div>
           <strong>当前标签页已有有效令牌。</strong>
-          可直接进入控制台，或在下方输入新的令牌进行替换。
+          可直接进入控制台，或在下方输入新令牌替换。
         </div>
       </div>
 
@@ -96,11 +95,13 @@ async function submit() {
               ref="inputEl"
               v-model="tokenInput"
               class="input mono"
+              :class="{ 'input-error': error }"
               :type="showToken ? 'text' : 'password'"
               autocomplete="off"
               spellcheck="false"
               placeholder="粘贴 Bearer 令牌"
               aria-label="访问令牌"
+              :aria-invalid="error ? 'true' : undefined"
               data-testid="login-token"
               @input="error = ''"
             />
@@ -119,8 +120,8 @@ async function submit() {
         <p v-if="error" class="field-error login-error" role="alert">{{ error }}</p>
 
         <button type="submit" class="btn btn-primary btn-block connect-submit" data-testid="login-submit" :disabled="submitting">
-          <Loader2 v-if="submitting" :size="15" class="spin" />
-          <PlugZap v-else :size="15" />
+          <Loader2 v-if="submitting" :size="12" class="spin" />
+          <PlugZap v-else :size="12" />
           {{ submitting ? '正在验证…' : currentAuthed ? '使用新令牌连接' : '连接并进入控制台' }}
         </button>
 
@@ -137,18 +138,14 @@ async function submit() {
 
       <div class="connect-divider"><span>令牌从哪来？</span></div>
       <ul class="token-tips">
-        <li>服务启动时会输出带 <code>#token=…</code> 的访问链接，打开即可自动登录。</li>
-        <li>令牌只保存在当前标签页的 sessionStorage，关闭标签页后自动清除。</li>
-        <li>所有 API 请求都使用 <code>Authorization: Bearer</code>，不会写入 Cookie。</li>
+        <li>启动日志中的 <code>#token=…</code> 链接打开即自动登录。</li>
+        <li>令牌只保存在当前标签页的 sessionStorage，关闭即清除。</li>
+        <li>请求通过 <code>Authorization: Bearer</code> 发送，不写入 Cookie。</li>
       </ul>
 
       <p class="security-foot">
         <LockKeyhole :size="12" />
-        请通过可信渠道获取令牌；控制台不会向任何第三方发送令牌。
-      </p>
-      <p class="intro-foot">
-        <Orbit :size="12" />
-        默认服务地址 127.0.0.1:8080 · 静态界面不包含任何外部 CDN 依赖
+        请通过可信渠道获取令牌；服务默认监听 127.0.0.1:8080，界面不引用任何外部 CDN。
       </p>
     </main>
   </div>
@@ -176,6 +173,7 @@ async function submit() {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
 }
 .brand-mark {
   width: 26px;
@@ -199,6 +197,7 @@ async function submit() {
   font-weight: 700;
   letter-spacing: -0.01em;
   color: var(--text-1);
+  overflow-wrap: anywhere;
 }
 .brand-text span {
   margin-top: 2px;
@@ -236,11 +235,20 @@ async function submit() {
 
 .token-input {
   position: relative;
+  min-width: 0;
 }
 .token-input .input {
   padding-right: 36px;
   font-size: 12.5px;
   letter-spacing: 0.02em;
+}
+.token-input .input.input-error,
+.token-input .input.input-error:hover {
+  border-color: var(--danger);
+}
+.token-input .input.input-error:focus {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-soft);
 }
 .reveal-btn {
   position: absolute;
@@ -297,28 +305,21 @@ async function submit() {
   border: 1px solid var(--line-1);
   padding: 0 4px;
   border-radius: var(--radius-6);
+  overflow-wrap: anywhere;
 }
 
-.security-foot,
-.intro-foot {
+.security-foot {
   display: flex;
   align-items: flex-start;
   gap: 5px;
-  margin: 0;
+  margin: 14px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-1);
   color: var(--text-3);
   font-size: 10.5px;
   line-height: 1.55;
 }
-.security-foot {
-  margin-top: 14px;
-  padding-top: 10px;
-  border-top: 1px solid var(--line-1);
-}
-.intro-foot {
-  margin-top: 6px;
-}
-.security-foot svg,
-.intro-foot svg {
+.security-foot svg {
   flex: none;
   margin-top: 2px;
 }

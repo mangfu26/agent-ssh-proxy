@@ -16,13 +16,13 @@ import {
 import StatusBadge from '../components/StatusBadge.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorNote from '../components/ErrorNote.vue'
-import LoadingBlock from '../components/LoadingBlock.vue'
 import { api } from '../api/endpoints'
 import type { Credential, Host, Task, TaskSummary, Terminal } from '../api/types'
 import { errorMessage, toast } from '../lib/toast'
 import { isTaskActive } from '../lib/status'
 import { shortId, relativeTime, formatDateTime } from '../lib/format'
 import { useResync, useStreamEvent } from '../lib/realtime'
+import { useFitLadder } from '../lib/fit'
 
 const hosts = ref<Host[]>([])
 const terminals = ref<Terminal[]>([])
@@ -38,6 +38,10 @@ const loaded = ref(false)
 
 const RECENT_TASK_LIMIT = 7
 const OPEN_TERMINAL_LIMIT = 500
+
+// 工具条按实测宽度在 L0–L3 间降级（CSS 见下方 [data-level] 规则）
+const toolbarRef = ref<HTMLElement | null>(null)
+useFitLadder(toolbarRef, { maxLevel: 3 })
 
 const hostMap = computed(() => new Map(hosts.value.map((h) => [h.id, h])))
 const terminalMap = computed(() => new Map(terminals.value.map((t) => [t.id, t])))
@@ -82,12 +86,12 @@ const stats = computed(() => [
 ])
 
 function hostName(id?: string | null): string {
-  if (!id) return '—'
+  if (!id) return '-'
   return hostMap.value.get(id)?.name ?? shortId(id)
 }
 
 function terminalTitle(id?: string | null): string {
-  if (!id) return '—'
+  if (!id) return '-'
   const terminal = terminalMap.value.get(id)
   return terminal ? terminal.title || shortId(terminal.id) : shortId(id)
 }
@@ -254,21 +258,21 @@ const lastUpdatedLabel = computed(() =>
 </script>
 
 <template>
-  <div class="overview">
-    <div class="toolbar overview-toolbar">
+  <div class="overview" :aria-busy="loading ? 'true' : undefined">
+    <div ref="toolbarRef" class="toolbar overview-toolbar">
       <div class="toolbar-group">
         <span v-if="lastUpdatedLabel" class="updated-hint mono">更新于 {{ lastUpdatedLabel }}</span>
       </div>
       <div class="toolbar-group">
         <button
           type="button"
-          class="btn btn-ghost btn-sm"
+          class="btn btn-ghost btn-sm refresh-btn"
           aria-label="刷新"
           :disabled="refreshing"
           @click="load(true)"
         >
           <RefreshCw :size="13" :class="{ spin: refreshing }" />
-          刷新
+          <span class="refresh-label">刷新</span>
         </button>
       </div>
     </div>
@@ -282,184 +286,340 @@ const lastUpdatedLabel = computed(() =>
       @retry="load()"
     />
 
-    <div v-else-if="loading" class="card">
-      <LoadingBlock label="正在获取运行数据…" />
-    </div>
+    <Transition v-else name="switch" mode="out-in">
+      <div v-if="loading" key="skeleton" class="overview-skeleton" role="status" aria-busy="true">
+        <span class="sr-only">正在获取运行数据…</span>
 
-    <template v-else>
-      <section class="stat-strip" aria-label="运行概览统计">
-        <RouterLink v-for="stat in stats" :key="stat.label" :to="stat.to" class="stat-cell">
-          <span class="stat-head">
-            <span class="stat-label">{{ stat.label }}</span>
-            <span class="stat-dot" :class="`tone-${stat.tone}`" aria-hidden="true" />
-          </span>
-          <strong class="stat-number">{{ stat.value }}</strong>
-          <span class="stat-hint">{{ stat.hint }}</span>
-        </RouterLink>
-      </section>
-
-      <div class="overview-grid">
-        <section class="card recent-panel">
-          <div class="panel-header">
-            <div class="panel-head-text">
-              <h2 class="panel-title"><ListChecks :size="15" /> 近期任务</h2>
-              <p class="panel-sub">最近提交的命令任务，按创建时间排序。</p>
-            </div>
-            <RouterLink to="/tasks" class="btn btn-ghost btn-sm">
-              全部任务 <ArrowRight :size="12" />
-            </RouterLink>
-          </div>
-
-          <div v-if="recentTasks.length === 0" class="recent-empty">
-            <EmptyState
-              compact
-              title="还没有任务记录"
-              description="在终端页面对已连接的主机执行命令，任务与输出会出现在这里。"
-            >
-              <template #icon><TerminalSquare :size="21" /></template>
-              <template #action>
-                <RouterLink to="/terminals" class="btn btn-primary btn-sm">
-                  <SquareTerminal :size="13" /> 前往终端
-                </RouterLink>
-              </template>
-            </EmptyState>
-          </div>
-
-          <div v-else class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>命令</th>
-                  <th class="col-secondary">主机</th>
-                  <th>状态</th>
-                  <th class="col-tertiary">提交时间</th>
-                  <th aria-label="操作" />
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="task in recentTasks" :key="task.id">
-                  <td class="cmd-cell">
-                    <RouterLink :to="`/tasks/${task.id}`" class="cmd-link mono">
-                      {{ commandPreview(task.command) }}
-                    </RouterLink>
-                    <span v-if="task.purpose" class="purpose">{{ task.purpose }}</span>
-                  </td>
-                  <td class="col-secondary">
-                    <span class="host-cell">{{ hostName(task.host_id) }}</span>
-                    <span class="term-cell">{{ terminalTitle(task.terminal_id) }}</span>
-                  </td>
-                  <td><StatusBadge :status="task.status" kind="task" :pulse="isTaskActive(task.status)" /></td>
-                  <td class="time-cell col-tertiary">
-                    <span>{{ relativeTime(task.created_at) }}</span>
-                    <span class="tiny dim nowrap mono">{{ formatDateTime(task.created_at) }}</span>
-                  </td>
-                  <td class="cell-actions">
-                    <RouterLink :to="`/tasks/${task.id}`" class="btn btn-ghost btn-xs">详情</RouterLink>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+        <section class="stat-strip" aria-hidden="true">
+          <div v-for="n in 4" :key="n" class="stat-cell sk-stat-cell">
+            <div class="skeleton-line sk-label" />
+            <div class="skeleton sk-number" />
+            <div class="skeleton-line sk-hint" />
           </div>
         </section>
 
-        <div class="side-column">
-          <section class="card quick-panel">
+        <div class="overview-grid" aria-hidden="true">
+          <section class="card recent-panel">
             <div class="panel-header">
-              <h2 class="panel-title"><ShieldCheck :size="15" /> 快速入口</h2>
+              <div class="skeleton-line sk-title" />
+              <div class="skeleton sk-btn" />
             </div>
-            <div class="quick-list">
-              <RouterLink to="/hosts?new=1" class="quick-item">
-                <span class="quick-icon"><Plus :size="15" /></span>
-                <span class="quick-text">
-                  <strong>添加主机</strong>
-                  <small>录入地址，确认指纹后建立连接身份</small>
-                </span>
-                <ArrowRight :size="13" class="quick-arrow" />
-              </RouterLink>
-              <RouterLink to="/credentials?new=1" class="quick-item">
-                <span class="quick-icon"><KeyRound :size="15" /></span>
-                <span class="quick-text">
-                  <strong>管理凭据</strong>
-                  <small>密码或私钥集中托管，编辑不回显秘密</small>
-                </span>
-                <ArrowRight :size="13" class="quick-arrow" />
-              </RouterLink>
-              <RouterLink to="/terminals?new=1" class="quick-item">
-                <span class="quick-icon"><SquareTerminal :size="15" /></span>
-                <span class="quick-text">
-                  <strong>新建终端</strong>
-                  <small>测试连接并通过指纹确认后创建会话</small>
-                </span>
-                <ArrowRight :size="13" class="quick-arrow" />
-              </RouterLink>
-              <RouterLink to="/settings" class="quick-item">
-                <span class="quick-icon"><Settings2 :size="15" /></span>
-                <span class="quick-text">
-                  <strong>MCP 接入</strong>
-                  <small>复制服务地址与鉴权配置到 MCP 客户端</small>
-                </span>
-                <ArrowRight :size="13" class="quick-arrow" />
-              </RouterLink>
+            <div class="table-wrap">
+              <table class="data-table recent-table sk-table">
+                <thead>
+                  <tr>
+                    <th class="col-cmd">命令</th>
+                    <th class="col-host">主机</th>
+                    <th class="col-status">状态</th>
+                    <th class="col-time">提交时间</th>
+                    <th class="col-action" aria-label="操作" />
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="n in 7" :key="n">
+                    <td class="cmd-cell">
+                      <div class="skeleton-line sk-cmd" />
+                      <div class="skeleton-line sk-purpose" />
+                    </td>
+                    <td class="col-host">
+                      <div class="skeleton-line sk-line-sm" />
+                      <div class="skeleton-line sk-line-xs" />
+                    </td>
+                    <td class="col-status">
+                      <div class="skeleton-line sk-pill-line" />
+                    </td>
+                    <td class="col-time">
+                      <div class="skeleton-line sk-line-sm" />
+                      <div class="skeleton-line sk-line-xs" />
+                    </td>
+                    <td class="col-action">
+                      <div class="skeleton-line sk-line-xs" />
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
           </section>
 
-          <section class="card guide-panel">
-            <div class="panel-header">
-              <h2 class="panel-title"><BookOpen :size="15" /> 上手路径</h2>
-            </div>
-            <ol class="guide-steps">
-              <li>
-                <span class="step-num">1</span>
-                <div>
-                  <strong>添加主机与凭据</strong>
-                  <p>主机记录地址，凭据保存密码或私钥；秘密只在提交时传输。</p>
+          <div class="side-column">
+            <section class="card quick-panel">
+              <div class="panel-header">
+                <div class="skeleton-line sk-title" />
+              </div>
+              <div class="sk-list">
+                <div v-for="n in 4" :key="n" class="sk-item">
+                  <div class="skeleton sk-item-icon" />
+                  <div class="sk-item-text">
+                    <div class="skeleton-line sk-item-title" />
+                    <div class="skeleton-line sk-item-sub" />
+                  </div>
                 </div>
-              </li>
-              <li>
-                <span class="step-num">2</span>
-                <div>
-                  <strong>创建连接身份并测试</strong>
-                  <p>在主机页配置用户名与凭据，测试时核对并确认 SSH 主机指纹。</p>
+              </div>
+            </section>
+
+            <section class="card guide-panel">
+              <div class="panel-header">
+                <div class="skeleton-line sk-title" />
+              </div>
+              <div class="sk-list sk-guide">
+                <div v-for="n in 3" :key="n" class="sk-step">
+                  <div class="skeleton sk-step-num" />
+                  <div class="sk-item-text">
+                    <div class="skeleton-line sk-item-title" />
+                    <div class="skeleton-line sk-item-sub" />
+                    <div class="skeleton-line sk-item-sub sk-item-sub-short" />
+                  </div>
                 </div>
-              </li>
-              <li>
-                <span class="step-num">3</span>
-                <div>
-                  <strong>开启终端并执行命令</strong>
-                  <p>命令以异步任务执行，输出只读呈现，全过程进入审计记录。</p>
-                </div>
-              </li>
-            </ol>
-            <div class="guide-foot">
-              <span class="badge accent">审批扩展预留</span>
-              <span>当前版本不提供审批操作。</span>
-            </div>
-          </section>
+              </div>
+              <div class="sk-guide-foot">
+                <div class="skeleton-line sk-foot-line" />
+              </div>
+            </section>
+          </div>
         </div>
       </div>
-    </template>
+
+      <div v-else key="content" class="overview-content">
+        <section class="stat-strip" aria-label="运行概览统计">
+          <RouterLink v-for="stat in stats" :key="stat.label" :to="stat.to" class="stat-cell">
+            <span class="stat-head">
+              <span class="stat-label">{{ stat.label }}</span>
+              <span class="stat-dot" :class="`tone-${stat.tone}`" aria-hidden="true" />
+            </span>
+            <strong class="stat-number">{{ stat.value }}</strong>
+            <span class="stat-hint">{{ stat.hint }}</span>
+          </RouterLink>
+        </section>
+
+        <div class="overview-grid">
+          <section class="card recent-panel">
+            <div class="panel-header">
+              <h2 class="panel-title"><ListChecks :size="15" /> 近期任务</h2>
+              <RouterLink to="/tasks" class="btn btn-ghost btn-sm">
+                全部任务 <ArrowRight :size="12" />
+              </RouterLink>
+            </div>
+
+            <div v-if="recentTasks.length === 0" class="recent-empty">
+              <EmptyState
+                compact
+                title="还没有任务记录"
+                description="在终端页面对已连接的主机执行命令，任务与输出会出现在这里。"
+              >
+                <template #icon><TerminalSquare :size="21" /></template>
+                <template #action>
+                  <RouterLink to="/terminals" class="btn btn-primary btn-sm">
+                    <SquareTerminal :size="13" /> 前往终端
+                  </RouterLink>
+                </template>
+              </EmptyState>
+            </div>
+
+            <div v-else class="table-wrap">
+              <table class="data-table recent-table">
+                <thead>
+                  <tr>
+                    <th class="col-cmd">命令</th>
+                    <th class="col-host">主机</th>
+                    <th class="col-status">状态</th>
+                    <th class="col-time">提交时间</th>
+                    <th class="col-action" aria-label="操作" />
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="task in recentTasks" :key="task.id">
+                    <td class="cmd-cell">
+                      <RouterLink :to="`/tasks/${task.id}`" class="cmd-link mono">
+                        {{ commandPreview(task.command) }}
+                      </RouterLink>
+                      <span v-if="task.purpose" class="purpose">{{ task.purpose }}</span>
+                    </td>
+                    <td class="col-host">
+                      <span class="host-cell">{{ hostName(task.host_id) }}</span>
+                      <span class="term-cell">{{ terminalTitle(task.terminal_id) }}</span>
+                    </td>
+                    <td class="col-status">
+                      <StatusBadge :status="task.status" kind="task" :pulse="isTaskActive(task.status)" />
+                    </td>
+                    <td class="time-cell col-time">
+                      <span>{{ relativeTime(task.created_at) }}</span>
+                      <span class="tiny dim nowrap mono">{{ formatDateTime(task.created_at) }}</span>
+                    </td>
+                    <td class="cell-actions col-action">
+                      <RouterLink :to="`/tasks/${task.id}`" class="btn btn-ghost btn-xs">详情</RouterLink>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <div class="side-column">
+            <section class="card quick-panel">
+              <div class="panel-header">
+                <h2 class="panel-title"><ShieldCheck :size="15" /> 快速入口</h2>
+              </div>
+              <div class="quick-list">
+                <RouterLink to="/hosts?new=1" class="quick-item">
+                  <span class="quick-icon"><Plus :size="15" /></span>
+                  <span class="quick-text">
+                    <strong>添加主机</strong>
+                    <small>录入地址，创建连接身份</small>
+                  </span>
+                  <ArrowRight :size="13" class="quick-arrow" />
+                </RouterLink>
+                <RouterLink to="/credentials?new=1" class="quick-item">
+                  <span class="quick-icon"><KeyRound :size="15" /></span>
+                  <span class="quick-text">
+                    <strong>管理凭据</strong>
+                    <small>密码或私钥集中托管，不回显秘密</small>
+                  </span>
+                  <ArrowRight :size="13" class="quick-arrow" />
+                </RouterLink>
+                <RouterLink to="/terminals?new=1" class="quick-item">
+                  <span class="quick-icon"><SquareTerminal :size="15" /></span>
+                  <span class="quick-text">
+                    <strong>新建终端</strong>
+                    <small>测试连接并确认主机指纹后创建</small>
+                  </span>
+                  <ArrowRight :size="13" class="quick-arrow" />
+                </RouterLink>
+                <RouterLink to="/settings" class="quick-item">
+                  <span class="quick-icon"><Settings2 :size="15" /></span>
+                  <span class="quick-text">
+                    <strong>MCP 接入</strong>
+                    <small>复制服务地址与鉴权配置</small>
+                  </span>
+                  <ArrowRight :size="13" class="quick-arrow" />
+                </RouterLink>
+              </div>
+            </section>
+
+            <section class="card guide-panel">
+              <div class="panel-header">
+                <h2 class="panel-title"><BookOpen :size="15" /> 上手路径</h2>
+              </div>
+              <ol class="guide-steps">
+                <li>
+                  <span class="step-num">1</span>
+                  <div>
+                    <strong>添加主机与凭据</strong>
+                    <p>主机记录地址，凭据保存密码或私钥。</p>
+                  </div>
+                </li>
+                <li>
+                  <span class="step-num">2</span>
+                  <div>
+                    <strong>创建连接身份并测试</strong>
+                    <p>配置用户名与凭据，测试时确认主机指纹。</p>
+                  </div>
+                </li>
+                <li>
+                  <span class="step-num">3</span>
+                  <div>
+                    <strong>开启终端并执行命令</strong>
+                    <p>命令异步执行，输出只读，全过程写入审计。</p>
+                  </div>
+                </li>
+              </ol>
+              <div class="guide-foot">
+                <span class="badge muted">审批扩展预留</span>
+                <span>当前版本不提供审批操作。</span>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </Transition>
   </div>
 </template>
 
 <style scoped>
 .overview {
   min-width: 0;
+  container-type: inline-size;
 }
 
 .overview-toolbar {
   min-height: 40px;
   margin-bottom: 10px;
+  flex-wrap: nowrap;
+}
+
+.overview-toolbar > .toolbar-group:last-child {
+  margin-left: auto;
+}
+
+.refresh-label {
+  display: inline;
 }
 
 .updated-hint {
   font-size: 11px;
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .overview-error {
   margin-bottom: 10px;
 }
+
+/* 骨架 → 内容：新内容淡入 + 上移 4px，旧内容快速淡出，不做逐项 stagger */
+.switch-enter-active {
+  transition:
+    opacity var(--dur-2) var(--ease),
+    transform var(--dur-2) var(--ease);
+}
+
+.switch-leave-active {
+  transition: opacity var(--dur-1) var(--ease);
+}
+
+.switch-enter-from {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+.switch-leave-to {
+  opacity: 0;
+}
+
+/* ---------- 工具条实测宽度降级（L0 → L3） ---------- */
+
+.overview-toolbar[data-level='1'],
+.overview-toolbar[data-level='2'],
+.overview-toolbar[data-level='3'] {
+  gap: 6px;
+}
+
+.overview-toolbar[data-level='1'] .updated-hint,
+.overview-toolbar[data-level='2'] .updated-hint {
+  font-size: 10.5px;
+}
+
+.overview-toolbar[data-level='2'] .refresh-label,
+.overview-toolbar[data-level='3'] .refresh-label {
+  display: none;
+}
+
+.overview-toolbar[data-level='2'] .refresh-btn,
+.overview-toolbar[data-level='3'] .refresh-btn {
+  width: 26px;
+  padding: 0;
+  gap: 0;
+}
+
+.overview-toolbar[data-level='3'] {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.overview-toolbar[data-level='3'] .updated-hint {
+  display: none;
+}
+
+/* ---------- 统计读数条 ---------- */
 
 .stat-strip {
   margin-bottom: 12px;
@@ -524,6 +684,149 @@ const lastUpdatedLabel = computed(() =>
   color: var(--text-3);
 }
 
+/* ---------- 骨架屏 ---------- */
+
+.sk-label {
+  display: block;
+  width: 44px;
+  height: 12px;
+  margin: 2px 0;
+}
+
+.sk-number {
+  display: block;
+  width: 42px;
+  height: 22px;
+  margin: 1px 0;
+  border-radius: var(--radius-6);
+}
+
+.sk-hint {
+  display: block;
+  width: 76px;
+  height: 11px;
+  margin: 2px 0;
+}
+
+.sk-title {
+  display: block;
+  width: 104px;
+  height: 15px;
+}
+
+.sk-btn {
+  display: block;
+  width: 70px;
+  height: 26px;
+  border-radius: var(--radius-pill);
+}
+
+.sk-table tbody td {
+  height: 40px;
+  padding: 5px 10px;
+}
+
+.sk-cmd {
+  width: 74%;
+  height: 11px;
+}
+
+.sk-purpose {
+  width: 42%;
+  height: 9px;
+  margin-top: 6px;
+}
+
+.sk-line-sm {
+  width: 64%;
+  height: 10px;
+}
+
+.sk-line-xs {
+  width: 42%;
+  height: 9px;
+  margin-top: 5px;
+}
+
+.sk-pill-line {
+  width: 56px;
+  height: 22px;
+  border-radius: var(--radius-pill);
+}
+
+.sk-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+}
+
+.sk-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 10px;
+}
+
+.sk-item-icon {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: var(--radius-8);
+}
+
+.sk-item-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.sk-item-title {
+  width: 38%;
+  height: 11px;
+}
+
+.sk-item-sub {
+  width: 68%;
+  height: 9px;
+}
+
+.sk-item-sub-short {
+  width: 48%;
+}
+
+.sk-guide {
+  padding: 12px 14px;
+  gap: 12px;
+}
+
+.sk-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.sk-step-num {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: var(--radius-6);
+}
+
+.sk-guide-foot {
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--line-1);
+}
+
+.sk-foot-line {
+  width: 55%;
+  height: 10px;
+}
+
+/* ---------- 主体网格 ---------- */
+
 .overview-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.65fr) minmax(280px, 0.9fr);
@@ -536,8 +839,41 @@ const lastUpdatedLabel = computed(() =>
   overflow: hidden;
 }
 
-.panel-head-text {
-  min-width: 0;
+.recent-panel .table-wrap {
+  overflow: auto;
+}
+
+.recent-table {
+  table-layout: fixed;
+  min-width: 680px;
+}
+
+.recent-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-1);
+}
+
+.recent-table .col-host {
+  width: 140px;
+}
+
+.recent-table .col-status {
+  width: 104px;
+}
+
+.recent-table .col-time {
+  width: 144px;
+}
+
+.recent-table .col-action {
+  width: 62px;
+}
+
+.recent-table .col-action.cell-actions,
+.recent-table th.col-action {
+  text-align: right;
 }
 
 .recent-empty {
@@ -545,8 +881,7 @@ const lastUpdatedLabel = computed(() =>
 }
 
 .cmd-cell {
-  max-width: 320px;
-  min-width: 180px;
+  overflow: hidden;
 }
 
 .cmd-link {
@@ -574,6 +909,9 @@ const lastUpdatedLabel = computed(() =>
 
 .host-cell {
   display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 11.5px;
   color: var(--text-2);
 }
@@ -581,6 +919,9 @@ const lastUpdatedLabel = computed(() =>
 .term-cell {
   display: block;
   margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 10px;
   color: var(--text-3);
 }
@@ -591,6 +932,8 @@ const lastUpdatedLabel = computed(() =>
 
 .time-cell span {
   display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 11px;
 }
 
@@ -635,7 +978,7 @@ const lastUpdatedLabel = computed(() =>
 }
 
 .quick-item:active {
-  transform: scale(0.99);
+  transform: scale(0.97);
 }
 
 .quick-icon {
@@ -734,13 +1077,27 @@ const lastUpdatedLabel = computed(() =>
   color: var(--text-3);
 }
 
-@media (max-width: 1080px) {
+/* ---------- 容器查询（按页面自身宽度，不依赖视口断点） ---------- */
+
+@container (max-width: 980px) {
   .overview-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
-@media (max-width: 560px) {
+@container (max-width: 720px) {
+  .stat-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .stat-cell {
+    padding: 8px 10px;
+  }
+  .stat-cell .stat-number {
+    font-size: 18px;
+  }
+}
+
+@container (max-width: 560px) {
   .side-column {
     gap: 10px;
   }

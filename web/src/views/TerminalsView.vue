@@ -17,7 +17,6 @@ import {
 import StatusBadge from '../components/StatusBadge.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorNote from '../components/ErrorNote.vue'
-import LoadingBlock from '../components/LoadingBlock.vue'
 import OutputViewer from '../components/OutputViewer.vue'
 import TerminalCreateDialog from '../components/TerminalCreateDialog.vue'
 import CopyButton from '../components/CopyButton.vue'
@@ -30,6 +29,7 @@ import { isTaskActive } from '../lib/status'
 import { testProfileInteractive } from '../lib/trust'
 import { formatDateTime, relativeTime, shortId } from '../lib/format'
 import { useResync, useStreamEvent } from '../lib/realtime'
+import { useFitLadder } from '../lib/fit'
 
 const route = useRoute()
 const router = useRouter()
@@ -67,6 +67,10 @@ const closing = ref(false)
 const createOpen = ref(false)
 const creating = ref(false)
 const createError = ref('')
+
+// 工具条按实测宽度在 L0–L3 间降级（CSS 见下方 [data-level] 规则）
+const toolbarEl = ref<HTMLElement | null>(null)
+useFitLadder(toolbarEl, { maxLevel: 3 })
 
 const hostMap = computed(() => new Map(hosts.value.map((host) => [host.id, host])))
 const profileMap = computed(() => new Map(profiles.value.map((profile) => [profile.id, profile])))
@@ -693,18 +697,25 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="terminals-view">
-    <div class="toolbar">
+  <div class="terminals-view" :aria-busy="loading || listRefreshing ? 'true' : undefined">
+    <div ref="toolbarEl" class="toolbar terminals-toolbar">
       <div class="toolbar-group">
         <label class="toggle-closed">
           <input v-model="showClosed" type="checkbox" @change="toggleShowClosed" />
           <span>显示已关闭</span>
         </label>
       </div>
-      <div class="toolbar-group">
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="listRefreshing" @click="loadLists(true)">
+      <div class="toolbar-group toolbar-actions">
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm refresh-btn"
+          :disabled="listRefreshing"
+          aria-label="刷新"
+          title="刷新"
+          @click="loadLists(true)"
+        >
           <RefreshCw :size="13" :class="{ spin: listRefreshing }" />
-          刷新
+          <span class="refresh-label">刷新</span>
         </button>
         <button type="button" class="btn btn-primary btn-sm" @click="openCreate">
           <Plus :size="14" /> 新建终端
@@ -714,11 +725,105 @@ onMounted(async () => {
 
     <ErrorNote v-if="listError" :message="listError" detail="无法获取终端列表。" retryable @retry="loadLists()" />
 
-    <div v-if="loading" class="card">
-      <LoadingBlock label="正在加载终端…" />
-    </div>
+    <Transition name="switch" mode="out-in">
+      <div
+        v-if="loading"
+        key="skeleton"
+        class="split-layout terminal-layout terminal-skeleton"
+        role="status"
+        aria-live="polite"
+      >
+        <span class="sr-only">正在加载终端…</span>
+        <aside class="card terminal-list-panel" aria-hidden="true">
+          <div class="panel-header terminal-list-head">
+            <span class="skeleton sk-title"></span>
+            <span class="skeleton sk-pill"></span>
+          </div>
+          <ul class="terminal-list skeleton-terminal-list">
+            <li v-for="n in 6" :key="n" class="terminal-skeleton-item">
+              <span class="skeleton-line"></span>
+              <span class="skeleton-line"></span>
+              <span class="skeleton-line"></span>
+            </li>
+          </ul>
+          <div class="terminal-list-foot">
+            <span class="skeleton-line sk-w36"></span>
+          </div>
+        </aside>
 
-    <div v-else class="split-layout terminal-layout">
+        <section class="workspace" aria-hidden="true">
+          <div class="card skeleton-head-card">
+            <div class="sk-head-top">
+              <span class="skeleton sk-icon"></span>
+              <div class="sk-stack sk-grow">
+                <span class="skeleton-line sk-w28"></span>
+                <span class="skeleton-line sk-w44"></span>
+              </div>
+              <span class="skeleton sk-btn-sm"></span>
+            </div>
+            <div class="ws-meta-grid">
+              <div v-for="n in 4" :key="n" class="ws-meta">
+                <span class="skeleton-line sk-w32"></span>
+                <span class="skeleton-line sk-w60"></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card skeleton-command-card">
+            <div class="panel-header">
+              <div class="sk-stack">
+                <span class="skeleton-line sk-w24"></span>
+                <span class="skeleton-line sk-w44"></span>
+              </div>
+            </div>
+            <div class="sk-form">
+              <span class="skeleton sk-block"></span>
+              <div class="sk-row">
+                <span class="skeleton sk-field"></span>
+                <span class="skeleton sk-btn"></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card skeleton-history-card">
+            <div class="panel-header">
+              <div class="sk-stack">
+                <span class="skeleton-line sk-w24"></span>
+                <span class="skeleton-line sk-w40"></span>
+              </div>
+              <span class="skeleton sk-btn-sm"></span>
+            </div>
+            <div class="sk-task-list">
+              <div v-for="n in 3" :key="n" class="sk-task-row">
+                <div class="sk-stack sk-grow">
+                  <span class="skeleton-line sk-w48"></span>
+                  <span class="skeleton-line sk-w32"></span>
+                </div>
+                <span class="skeleton sk-pill"></span>
+              </div>
+            </div>
+            <div class="sk-foot">
+              <span class="skeleton-line sk-w32"></span>
+              <span class="skeleton-line sk-w24"></span>
+            </div>
+          </div>
+
+          <div class="card skeleton-output-card">
+            <div class="panel-header">
+              <div class="sk-stack">
+                <span class="skeleton-line sk-w24"></span>
+                <span class="skeleton-line sk-w48"></span>
+              </div>
+              <span class="skeleton sk-btn-sm"></span>
+            </div>
+            <div class="sk-output-body">
+              <span v-for="n in 6" :key="n" class="skeleton-line sk-out-line"></span>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div v-else key="content" class="split-layout terminal-layout">
       <aside class="card terminal-list-panel">
         <div class="panel-header terminal-list-head">
           <h2 class="panel-title"><SquareTerminal :size="15" /> 会话列表</h2>
@@ -782,7 +887,7 @@ onMounted(async () => {
       <section v-if="!selected" class="card workspace-empty">
         <EmptyState
           title="选择一个终端开始"
-          description="从左侧选择终端查看状态与输出，或新建一个终端。创建终端前会先测试连接并确认主机指纹。"
+          description="从左侧选择终端，或新建终端并确认主机指纹。"
         >
           <template #icon><TerminalSquare :size="22" /></template>
           <template #action>
@@ -831,7 +936,7 @@ onMounted(async () => {
             </div>
             <div class="ws-meta">
               <span>连接身份</span>
-              <strong>{{ profileOf(selected)?.name ?? '—' }}</strong>
+              <strong>{{ profileOf(selected)?.name ?? '-' }}</strong>
             </div>
             <div class="ws-meta">
               <span>创建时间</span>
@@ -847,7 +952,7 @@ onMounted(async () => {
         <div v-if="selected.status === 'disconnected'" class="notice warn">
           <AlertTriangle :size="15" />
           <div>
-            终端已断开。请关闭该终端后重新创建；已排队或执行中的任务状态请到任务详情确认。
+            终端已断开，请关闭后重新创建；任务状态请在任务详情确认。
             <span v-if="selected.last_error" class="last-error">最近错误：{{ selected.last_error }}</span>
           </div>
         </div>
@@ -856,7 +961,7 @@ onMounted(async () => {
           <div class="panel-header">
             <div>
               <h2 class="panel-title"><Send :size="15" /> 执行命令</h2>
-              <p class="panel-sub">任务异步执行；输出只读，不能进行人类交互式终端接管。</p>
+              <p class="panel-sub">任务异步执行，输出只读。</p>
             </div>
             <span v-if="selected.status === 'running'" class="badge warn">终端忙</span>
           </div>
@@ -886,7 +991,7 @@ onMounted(async () => {
               </div>
             </div>
             <p v-if="selected.status === 'running'" class="busy-hint">
-              终端正在执行任务，此时提交可能返回“终端正忙”，属正常保护行为。
+              终端忙时提交会返回“终端正忙”。
             </p>
           </form>
         </div>
@@ -895,7 +1000,7 @@ onMounted(async () => {
           <div class="panel-header">
             <div>
               <h2 class="panel-title"><History :size="15" /> 本终端任务</h2>
-              <p class="panel-sub">点击任务查看输出；输出为只读增量视图。</p>
+              <p class="panel-sub">点击任务查看输出。</p>
             </div>
             <button type="button" class="btn btn-ghost btn-xs" :disabled="tasksLoading" @click="loadTasks()">
               <RefreshCw :size="11" :class="{ spin: tasksLoading }" /> 刷新
@@ -907,17 +1012,20 @@ onMounted(async () => {
           </div>
 
           <div v-if="sortedTasks.length === 0" class="history-empty">
-            <p>还没有任务记录。提交第一条命令后，任务与输出会显示在这里。</p>
+            <p>还没有任务记录，提交第一条命令后显示在此。</p>
           </div>
 
           <div v-else class="task-list">
-            <button
+            <div
               v-for="task in sortedTasks"
               :key="task.id"
-              type="button"
               class="task-row"
               :class="{ selected: task.id === viewTaskId }"
+              role="button"
+              tabindex="0"
               @click="viewTaskId = task.id"
+              @keydown.enter.prevent="viewTaskId = task.id"
+              @keydown.space.prevent="viewTaskId = task.id"
             >
               <div class="task-main">
                 <span class="task-command mono">{{ commandPreview(task.command) }}</span>
@@ -925,16 +1033,17 @@ onMounted(async () => {
               </div>
               <div class="task-right">
                 <StatusBadge :status="task.status" kind="task" :pulse="isTaskActive(task.status)" />
-                <span class="task-exit mono">{{ task.exit_code === null || task.exit_code === undefined ? '—' : `exit ${task.exit_code}` }}</span>
+                <span class="task-exit mono">{{ task.exit_code === null || task.exit_code === undefined ? '-' : `exit ${task.exit_code}` }}</span>
                 <RouterLink
                   :to="`/tasks/${task.id}`"
                   class="btn btn-ghost btn-xs task-detail-link"
                   @click.stop
+                  @keydown.stop
                 >
                   详情
                 </RouterLink>
               </div>
-            </button>
+            </div>
           </div>
 
           <div v-if="sortedTasks.length > 0" class="history-foot">
@@ -991,7 +1100,7 @@ onMounted(async () => {
             </div>
             <div class="summary-meta">
               <span>目的：{{ viewTask.purpose || '未填写' }}</span>
-              <span>退出码：{{ viewTask.exit_code ?? '—' }}</span>
+              <span>退出码：{{ viewTask.exit_code ?? '-' }}</span>
               <span>执行者：{{ viewTask.actor_id }}</span>
             </div>
           </div>
@@ -1003,7 +1112,8 @@ onMounted(async () => {
           />
         </div>
       </section>
-    </div>
+      </div>
+    </Transition>
 
     <TerminalCreateDialog
       :open="createOpen"
@@ -1018,8 +1128,27 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.terminals-view {
+  container-type: inline-size;
+  min-width: 0;
+}
+
 .toolbar {
   min-height: 40px;
+}
+
+.terminals-toolbar {
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.terminals-toolbar .toolbar-group {
+  flex-wrap: nowrap;
+}
+
+.terminals-toolbar .toolbar-actions {
+  flex: none;
+  margin-left: auto;
 }
 
 .toggle-closed {
@@ -1039,14 +1168,14 @@ onMounted(async () => {
 
 .terminal-list-panel {
   position: sticky;
-  top: calc(var(--topbar-h) + 16px);
+  top: 14px;
   max-height: calc(100dvh - var(--topbar-h) - 32px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 .list-empty {
-  padding: 12px;
+  padding: 10px;
 }
 
 .terminal-list {
@@ -1089,7 +1218,6 @@ onMounted(async () => {
 }
 .terminal-item.selected {
   background: var(--accent-soft);
-  border-color: var(--accent-line);
 }
 .terminal-item.selected .terminal-name {
   color: var(--accent);
@@ -1129,7 +1257,7 @@ onMounted(async () => {
   min-width: 0;
 }
 .workspace-empty {
-  padding: 28px 16px;
+  padding: 16px;
 }
 
 .workspace-head-card {
@@ -1304,20 +1432,20 @@ onMounted(async () => {
   gap: 12px;
   padding: 8px 10px;
   border-radius: var(--radius-12);
-  border: 1px solid transparent;
   background: transparent;
   color: var(--text-1);
   text-align: left;
-  transition:
-    background-color var(--dur-2) var(--ease),
-    border-color var(--dur-2) var(--ease);
+  cursor: pointer;
+  transition: background-color var(--dur-2) var(--ease);
 }
 .task-row:hover {
   background: var(--surface-hover);
 }
 .task-row.selected {
   background: var(--accent-soft);
-  border-color: var(--accent-line);
+}
+.task-row.selected .task-command {
+  color: var(--accent);
 }
 .task-main {
   min-width: 0;
@@ -1421,7 +1549,258 @@ onMounted(async () => {
   padding-bottom: 14px;
 }
 
-@media (max-width: 1050px) {
+/* ---------- 骨架屏（与双栏工作区同形） ---------- */
+
+.terminal-skeleton .terminal-list {
+  overflow: hidden;
+}
+
+.sk-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.sk-grow {
+  flex: 1;
+  min-width: 0;
+}
+.sk-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.sk-icon {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: var(--radius-12);
+}
+.sk-title {
+  width: 96px;
+  height: 16px;
+  flex: none;
+}
+.sk-pill {
+  width: 54px;
+  height: 22px;
+  flex: none;
+  border-radius: var(--radius-pill);
+}
+.sk-btn-sm {
+  width: 78px;
+  height: 26px;
+  flex: none;
+  border-radius: var(--radius-pill);
+}
+.sk-btn {
+  width: 96px;
+  height: 30px;
+  flex: none;
+  border-radius: var(--radius-pill);
+}
+.sk-block {
+  width: 100%;
+  height: 88px;
+  border-radius: var(--radius-12);
+}
+.sk-field {
+  height: 32px;
+  flex: 1;
+  max-width: 60%;
+  border-radius: var(--radius-12);
+}
+.sk-w24 {
+  width: 24%;
+}
+.sk-w28 {
+  width: 28%;
+}
+.sk-w32 {
+  width: 32%;
+}
+.sk-w36 {
+  width: 36%;
+}
+.sk-w40 {
+  width: 40%;
+}
+.sk-w44 {
+  width: 44%;
+}
+.sk-w48 {
+  width: 48%;
+}
+.sk-w60 {
+  width: 60%;
+}
+
+.terminal-skeleton-item {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  height: 62px;
+  padding: 0 10px;
+}
+.terminal-skeleton-item .skeleton-line:nth-child(1) {
+  width: 56%;
+}
+.terminal-skeleton-item .skeleton-line:nth-child(2) {
+  width: 82%;
+}
+.terminal-skeleton-item .skeleton-line:nth-child(3) {
+  width: 42%;
+}
+
+.skeleton-head-card {
+  height: 120px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.sk-head-top {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+}
+.skeleton-head-card .ws-meta {
+  gap: 6px;
+}
+
+.sk-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 14px 14px;
+}
+
+.sk-task-list {
+  display: flex;
+  flex-direction: column;
+  padding: 5px;
+}
+.sk-task-row {
+  height: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 10px;
+}
+.sk-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px 8px;
+  border-top: 1px solid var(--line-1);
+}
+
+.skeleton-output-card {
+  padding-bottom: 14px;
+}
+.sk-output-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 180px;
+  margin: 12px 14px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-12);
+  background: var(--bg);
+}
+.sk-out-line {
+  height: 14px;
+  flex: none;
+}
+.sk-out-line:nth-child(6n + 1) {
+  width: 90%;
+}
+.sk-out-line:nth-child(6n + 2) {
+  width: 64%;
+}
+.sk-out-line:nth-child(6n + 3) {
+  width: 82%;
+}
+.sk-out-line:nth-child(6n + 4) {
+  width: 54%;
+}
+.sk-out-line:nth-child(6n + 5) {
+  width: 74%;
+}
+.sk-out-line:nth-child(6n + 6) {
+  width: 62%;
+}
+
+/* 骨架 → 内容：整体淡入 + 上移 4px */
+.switch-enter-active {
+  transition:
+    opacity var(--dur-2) var(--ease),
+    transform var(--dur-2) var(--ease);
+}
+.switch-leave-active {
+  transition: opacity var(--dur-1) var(--ease);
+}
+.switch-enter-from {
+  opacity: 0;
+  transform: translateY(4px);
+}
+.switch-leave-to {
+  opacity: 0;
+}
+
+/* ---------- 响应式阶梯（L0 完整 → L3 最紧凑） ---------- */
+
+.terminals-toolbar[data-level='1'],
+.terminals-toolbar[data-level='2'],
+.terminals-toolbar[data-level='3'] {
+  gap: 4px 6px;
+}
+.terminals-toolbar[data-level='1'] .toolbar-group,
+.terminals-toolbar[data-level='2'] .toolbar-group,
+.terminals-toolbar[data-level='3'] .toolbar-group {
+  gap: 4px;
+}
+.terminals-toolbar[data-level='2'] .refresh-label,
+.terminals-toolbar[data-level='3'] .refresh-label {
+  display: none;
+}
+.terminals-toolbar[data-level='2'] .refresh-btn,
+.terminals-toolbar[data-level='3'] .refresh-btn {
+  width: 26px;
+  padding: 0;
+  gap: 0;
+}
+.terminals-toolbar[data-level='3'] {
+  flex-wrap: wrap;
+}
+.terminals-toolbar[data-level='3'] .toolbar-actions {
+  margin-left: auto;
+}
+
+@media (max-width: 900px) {
+  .terminal-list-panel {
+    top: 12px;
+    max-height: calc(100dvh - var(--topbar-h) - 28px);
+  }
+}
+
+@media (max-width: 620px) {
+  .terminal-list-panel {
+    top: 10px;
+    max-height: calc(100dvh - var(--topbar-h) - 24px);
+  }
+}
+
+/* ---------- 数据区块：容器查询 ---------- */
+
+@container (max-width: 900px) {
   .terminal-layout {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1431,10 +1810,11 @@ onMounted(async () => {
   }
   .terminal-list {
     max-height: 260px;
+    overflow-y: auto;
   }
 }
 
-@media (max-width: 760px) {
+@container (max-width: 760px) {
   .ws-meta-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

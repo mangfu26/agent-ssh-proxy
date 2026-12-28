@@ -16,7 +16,7 @@ import {
 import StatusBadge from '../components/StatusBadge.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorNote from '../components/ErrorNote.vue'
-import LoadingBlock from '../components/LoadingBlock.vue'
+import ColumnFilter from '../components/ColumnFilter.vue'
 import OutputViewer from '../components/OutputViewer.vue'
 import CopyButton from '../components/CopyButton.vue'
 import { api } from '../api/endpoints'
@@ -25,6 +25,7 @@ import { errorMessage, toast } from '../lib/toast'
 import { isTaskActive, taskStatusOptions } from '../lib/status'
 import { formatDateTime, relativeTime, shortId } from '../lib/format'
 import { useResync, useStreamEvent } from '../lib/realtime'
+import { useFitLadder } from '../lib/fit'
 
 const tasks = ref<Task[]>([])
 const hosts = ref<Host[]>([])
@@ -47,6 +48,10 @@ const selectedId = ref('')
 const followLatest = ref(true)
 const tableWrap = ref<HTMLElement | null>(null)
 
+// 工具条按实测宽度在 L0–L4 间降级（不换行），各级样式见下方 [data-level] 规则
+const barEl = ref<HTMLElement | null>(null)
+useFitLadder(barEl, { maxLevel: 4 })
+
 const hostMap = computed(() => new Map(hosts.value.map((host) => [host.id, host])))
 const terminalMap = computed(() => new Map(terminals.value.map((terminal) => [terminal.id, terminal])))
 
@@ -56,6 +61,19 @@ const terminalOptions = computed(() => {
     : terminals.value
   return [...list].sort((a, b) => (a.title || a.id).localeCompare(b.title || b.id))
 })
+
+const statusFilterOptions = computed(() =>
+  taskStatusOptions.map((option) => ({ value: option.value as string, label: option.label })),
+)
+const hostFilterOptions = computed(() =>
+  hosts.value.map((host) => ({ value: host.id, label: host.name })),
+)
+const terminalFilterOptions = computed(() =>
+  terminalOptions.value.map((terminal) => ({
+    value: terminal.id,
+    label: `${terminal.title || shortId(terminal.id)} · ${hostName(terminal.host_id)}`,
+  })),
+)
 
 const hasFilters = computed(
   () => Boolean(statusFilter.value || hostFilter.value || terminalFilter.value || search.value.trim()),
@@ -84,6 +102,9 @@ const activeCount = computed(() =>
 const selectedTask = computed(
   () => tasks.value.find((task) => task.id === selectedId.value) ?? null,
 )
+
+const listEmpty = computed(() => !loading.value && filteredTasks.value.length === 0)
+const showPreview = computed(() => loading.value || filteredTasks.value.length > 0)
 
 function scrollListToTop(): void {
   nextTick(() => {
@@ -116,6 +137,14 @@ function selectTask(id: string): void {
   selectedId.value = id
 }
 
+function onTaskRowKeydown(event: KeyboardEvent, id: string): void {
+  if (event.key !== 'Enter' && event.key !== ' ') return
+  const target = event.target as HTMLElement | null
+  if (target && target.closest('a, button, select, input, textarea')) return
+  event.preventDefault()
+  selectTask(id)
+}
+
 function toggleFollowLatest(): void {
   if (followLatest.value) {
     followLatest.value = false
@@ -138,12 +167,12 @@ watch(
 )
 
 function hostName(id?: string | null): string {
-  if (!id) return '—'
+  if (!id) return '-'
   return hostMap.value.get(id)?.name ?? shortId(id)
 }
 
 function terminalName(id?: string | null): string {
-  if (!id) return '—'
+  if (!id) return '-'
   const terminal = terminalMap.value.get(id)
   return terminal ? terminal.title || shortId(terminal.id) : shortId(id)
 }
@@ -243,6 +272,7 @@ async function refreshSummary(): Promise<void> {
 
 let eventEpoch = 0
 let pendingReload = false
+let pendingVisible = false
 let pageEpoch = 0
 let loadMoreSeq = 0
 function markEvent(): void {
@@ -252,6 +282,7 @@ function markEvent(): void {
 async function load(silent = false) {
   if (refreshing.value) {
     pendingReload = true
+    if (!silent) pendingVisible = true
     return
   }
   refreshing.value = true
@@ -298,7 +329,9 @@ async function load(silent = false) {
   if (eventEpoch !== epochAtStart) pendingReload = true
   if (pendingReload) {
     pendingReload = false
-    void load(true)
+    const visible = pendingVisible
+    pendingVisible = false
+    void load(!visible)
   }
 }
 
@@ -356,11 +389,11 @@ watch(hostFilter, () => {
   if (terminalFilter.value && !terminalOptions.value.some((terminal) => terminal.id === terminalFilter.value)) {
     terminalFilter.value = ''
   }
-  void load(true)
+  void load()
 })
 
 watch([statusFilter, terminalFilter], () => {
-  void load(true)
+  void load()
 })
 
 useStreamEvent<Task>(['task.created', 'task.updated'], (task) => {
@@ -402,257 +435,335 @@ onMounted(async () => {
 
 <template>
   <div class="tasks-view">
-    <div class="filter-bar">
-      <div class="field">
-        <select v-model="statusFilter" class="select" aria-label="按状态筛选">
-          <option value="">全部状态</option>
-          <option v-for="option in taskStatusOptions" :key="option.value" :value="option.value">
-            {{ option.label }}
-          </option>
-        </select>
-      </div>
-      <div class="field">
-        <select v-model="hostFilter" class="select" aria-label="按主机筛选">
-          <option value="">全部主机</option>
-          <option v-for="host in hosts" :key="host.id" :value="host.id">{{ host.name }}</option>
-        </select>
-      </div>
-      <div class="field">
-        <select v-model="terminalFilter" class="select" aria-label="按终端筛选">
-          <option value="">全部终端</option>
-          <option v-for="terminal in terminalOptions" :key="terminal.id" :value="terminal.id">
-            {{ terminal.title || shortId(terminal.id) }} · {{ hostName(terminal.host_id) }}
-          </option>
-        </select>
-      </div>
-      <div class="field filter-grow">
-        <div class="search-inline">
-          <Search :size="13" />
-          <input v-model="search" class="input" placeholder="命令、目的或任务 ID…" aria-label="搜索任务" />
-        </div>
-      </div>
-      <button
-        v-if="hasFilters"
-        type="button"
-        class="btn btn-ghost btn-sm filter-reset"
-        @click="clearFilters"
-      >
-        <FilterX :size="13" /> 清除筛选
-      </button>
-      <div class="toolbar-group tasks-bar-right">
-        <span v-if="activeCount > 0" class="pill accent">{{ activeCount }} 个进行中</span>
-        <button
-          type="button"
-          class="tool-chip"
-          :class="{ active: followLatest }"
-          :aria-pressed="followLatest"
-          :title="followLatest ? '查看最新已开启' : '查看最新已关闭'"
-          @click="toggleFollowLatest"
-        >
-          <ArrowDownToLine :size="13" />
-          查看最新
-        </button>
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="refreshing" @click="load(true)">
-          <RefreshCw :size="13" :class="{ spin: refreshing }" />
-          刷新
-        </button>
-        <RouterLink to="/terminals?new=1" class="btn btn-primary btn-sm">
-          <TerminalSquare :size="14" /> 新建终端
-        </RouterLink>
-      </div>
-    </div>
-
-    <ErrorNote v-if="loadError" :message="loadError" detail="无法获取任务列表。" retryable @retry="load()" />
-
-    <div v-if="loading" class="card tasks-fill">
-      <LoadingBlock label="正在加载任务…" />
-    </div>
-
-    <template v-else-if="!loadError">
-      <div v-if="tasks.length === 0 && !hasFilters" class="tasks-empty">
-        <EmptyState
-          title="还没有任务"
-          description="在终端页面向主机提交命令后，任务状态、退出码与输出都会记录在这里。"
-        >
-          <template #icon><ListChecks :size="22" /></template>
-          <template #action>
-            <RouterLink to="/terminals" class="btn">
-              <TerminalSquare :size="14" /> 前往终端
-            </RouterLink>
-            <RouterLink to="/hosts" class="btn btn-ghost">配置主机</RouterLink>
-          </template>
-        </EmptyState>
-      </div>
-
-      <div v-else-if="filteredTasks.length === 0" class="tasks-empty">
-        <EmptyState
-          title="没有匹配的任务"
-          description="当前筛选条件下没有任务。清除筛选或调整搜索关键词后再试。"
-        >
-          <template #icon><Search :size="22" /></template>
-          <template #action>
-            <button type="button" class="btn btn-ghost" @click="clearFilters">清除筛选</button>
-          </template>
-        </EmptyState>
-      </div>
-
-      <div v-else class="tasks-split">
-        <div class="card table-card">
-          <div ref="tableWrap" class="table-wrap">
-            <table class="data-table tasks-table">
-              <thead>
-                <tr>
-                  <th>命令 / 目的</th>
-                  <th class="col-secondary">主机 / 终端</th>
-                  <th>状态</th>
-                  <th class="col-tertiary">退出码</th>
-                  <th class="col-tertiary">执行者</th>
-                  <th class="col-secondary">创建时间</th>
-                  <th class="cell-actions">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr
-                  v-for="task in filteredTasks"
-                  :key="task.id"
-                  class="task-row"
-                  :class="{ selected: selectedId === task.id }"
-                  @click="selectTask(task.id)"
-                >
-                  <td class="command-cell">
-                    <button
-                      type="button"
-                      class="command-link mono"
-                      :title="commandPreview(task.command)"
-                      :aria-label="`预览命令：${commandPreview(task.command)}`"
-                      @click.stop="selectTask(task.id)"
-                    >
-                      {{ commandPreview(task.command) }}
-                    </button>
-                    <span class="purpose-line">{{ task.purpose || '未填写目的' }}</span>
-                  </td>
-                  <td class="target-cell col-secondary">
-                    <span class="target-host">{{ hostName(task.host_id) }}</span>
-                    <span class="target-terminal mono">{{ terminalName(task.terminal_id) }}</span>
-                  </td>
-                  <td>
-                    <StatusBadge :status="task.status" kind="task" :pulse="isTaskActive(task.status)" />
-                  </td>
-                  <td class="col-tertiary">
-                    <span
-                      class="exit-code mono"
-                      :class="{
-                        ok: task.exit_code === 0,
-                        bad: typeof task.exit_code === 'number' && task.exit_code !== 0,
-                      }"
-                    >
-                      {{ task.exit_code === null || task.exit_code === undefined ? '—' : task.exit_code }}
-                    </span>
-                  </td>
-                  <td class="actor-cell col-tertiary">
-                    <span class="actor-id mono">{{ task.actor_id }}</span>
-                    <span class="actor-agent mono">{{ task.agent_id }}</span>
-                  </td>
-                  <td class="time-cell col-secondary">
-                    <span class="time-relative">{{ relativeTime(task.created_at) }}</span>
-                    <span class="time-absolute mono">{{ formatDateTime(task.created_at) }}</span>
-                  </td>
-                  <td class="cell-actions">
-                    <RouterLink :to="`/tasks/${task.id}`" class="btn btn-ghost btn-xs" @click.stop>
-                      详情 <ArrowRight :size="11" />
-                    </RouterLink>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <div class="table-foot">
-            <span>已加载 {{ tasks.length }} 条 · 每页 {{ TASK_PAGE_SIZE }} 条</span>
-            <button
-              v-if="taskHasMore"
-              type="button"
-              class="btn btn-ghost btn-xs"
-              :disabled="loadingMore || refreshing"
-              @click="loadMoreTasks"
-            >
-              <Loader2 v-if="loadingMore" :size="11" class="spin" />
-              <History v-else :size="11" />
-              {{ loadingMore ? '加载中…' : '加载更早任务' }}
-            </button>
-          </div>
-        </div>
-
-        <div class="task-preview">
-          <section class="card command-panel">
-            <div class="panel-header">
-              <h2 class="panel-title"><SquareTerminal :size="15" /> 命令</h2>
-              <div v-if="selectedTask" class="command-head-actions">
-                <CopyButton :text="selectedTask.command" label="复制命令" />
-                <RouterLink :to="`/tasks/${selectedTask.id}`" class="btn btn-ghost btn-xs">
-                  详情
-                </RouterLink>
-              </div>
-            </div>
-            <template v-if="selectedTask">
-              <pre class="command-text">{{ selectedTask.command }}</pre>
-              <div class="command-meta">
-                <span
-                  v-if="selectedTask.purpose"
-                  class="meta-purpose"
-                  :title="`目的：${selectedTask.purpose}`"
-                >
-                  目的：{{ selectedTask.purpose }}
-                </span>
-                <span v-else class="meta-purpose">未填写目的</span>
-              </div>
-            </template>
-            <p v-else class="command-empty">在任务列表中选择一条任务，这里会显示完整命令。</p>
-          </section>
-
-          <OutputViewer
-            :task-id="selectedTask?.id ?? null"
-            :active="isTaskActive(selectedTask?.status)"
-            fill
-            empty-hint="选择任务后在此查看执行输出。"
+    <div class="tasks-page">
+      <div ref="barEl" class="filter-bar tasks-bar">
+        <div class="bar-search">
+          <Search :size="13" class="bar-search-icon" aria-hidden="true" />
+          <input
+            v-model="search"
+            class="input bar-search-input"
+            placeholder="命令、目的或任务 ID…"
+            aria-label="搜索任务"
           />
         </div>
+        <button
+          v-if="hasFilters"
+          type="button"
+          class="btn btn-ghost btn-sm bar-reset"
+          @click="clearFilters"
+        >
+          <FilterX :size="13" aria-hidden="true" />
+          <span>清除筛选</span>
+        </button>
+        <div class="toolbar-group tasks-bar-right">
+          <span v-if="activeCount > 0" class="pill accent active-pill">{{ activeCount }} 个进行中</span>
+          <button
+            type="button"
+            class="tool-chip follow-chip"
+            :class="{ active: followLatest }"
+            :aria-pressed="followLatest"
+            aria-label="查看最新"
+            :title="followLatest ? '查看最新已开启' : '查看最新已关闭'"
+            @click="toggleFollowLatest"
+          >
+            <ArrowDownToLine :size="13" aria-hidden="true" />
+            <span class="follow-text">查看最新</span>
+          </button>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm refresh-btn"
+            aria-label="刷新"
+            title="刷新"
+            :disabled="refreshing"
+            @click="load(true)"
+          >
+            <RefreshCw :size="13" :class="{ spin: refreshing }" aria-hidden="true" />
+            <span class="refresh-text">刷新</span>
+          </button>
+          <RouterLink to="/terminals?new=1" class="btn btn-primary btn-sm new-btn">
+            <TerminalSquare :size="14" aria-hidden="true" /> 新建终端
+          </RouterLink>
+        </div>
       </div>
-    </template>
+
+      <div class="sr-only" role="status" aria-live="polite">
+        {{ loading ? '正在加载任务…' : refreshing ? '正在刷新任务…' : '' }}
+      </div>
+
+      <ErrorNote v-if="loadError" :message="loadError" detail="无法获取任务列表。" retryable @retry="load()" />
+
+      <template v-if="!loadError">
+        <div class="tasks-split" :class="{ 'is-empty': listEmpty }">
+          <div class="card table-card" :class="{ 'is-empty': listEmpty }" :aria-busy="loading || refreshing">
+            <div ref="tableWrap" class="table-wrap">
+              <table class="data-table tasks-table">
+                <thead>
+                  <tr>
+                    <th class="c-command">命令 / 目的</th>
+                    <th class="c-host">
+                      <ColumnFilter
+                        v-model="hostFilter"
+                        :options="hostFilterOptions"
+                        label="主机"
+                        ariaLabel="按主机筛选"
+                        allLabel="全部主机"
+                      />
+                    </th>
+                    <th class="c-terminal">
+                      <ColumnFilter
+                        v-model="terminalFilter"
+                        :options="terminalFilterOptions"
+                        label="终端"
+                        ariaLabel="按终端筛选"
+                        allLabel="全部终端"
+                      />
+                    </th>
+                    <th class="c-status">
+                      <ColumnFilter
+                        v-model="statusFilter"
+                        :options="statusFilterOptions"
+                        label="状态"
+                        ariaLabel="按状态筛选"
+                        allLabel="全部状态"
+                      />
+                    </th>
+                    <th class="c-exit num">退出码</th>
+                    <th class="c-actor">执行者</th>
+                    <th class="c-time">创建时间</th>
+                    <th class="c-actions">操作</th>
+                  </tr>
+                </thead>
+                <Transition name="switch" mode="out-in">
+                  <tbody v-if="loading" key="loading" aria-hidden="true">
+                    <tr v-for="n in 8" :key="`sk-${n}`" class="skeleton-row">
+                      <td class="command-cell">
+                        <div class="skeleton-line sk-line w-70" />
+                        <div class="skeleton-line sk-line sk-sub w-42" />
+                      </td>
+                      <td><div class="skeleton-line sk-line w-75" /></td>
+                      <td><div class="skeleton-line sk-line w-70" /></td>
+                      <td><div class="skeleton-line sk-line sk-pill" /></td>
+                      <td class="cell-exit"><div class="skeleton-line sk-line w-60 sk-right" /></td>
+                      <td>
+                        <div class="skeleton-line sk-line w-70" />
+                        <div class="skeleton-line sk-line sk-sub w-45" />
+                      </td>
+                      <td>
+                        <div class="skeleton-line sk-line w-70" />
+                        <div class="skeleton-line sk-line sk-sub w-55" />
+                      </td>
+                      <td class="cell-actions"><div class="skeleton-line sk-line w-60 sk-right" /></td>
+                    </tr>
+                  </tbody>
+                  <tbody v-else-if="filteredTasks.length" key="rows">
+                    <tr
+                      v-for="task in filteredTasks"
+                      :key="task.id"
+                      class="task-row"
+                      :class="{ selected: selectedId === task.id }"
+                      tabindex="0"
+                      :aria-selected="selectedId === task.id"
+                      @click="selectTask(task.id)"
+                      @keydown="onTaskRowKeydown($event, task.id)"
+                    >
+                      <td class="command-cell">
+                        <button
+                          type="button"
+                          class="command-link mono"
+                          :title="commandPreview(task.command)"
+                          :aria-label="`预览命令：${commandPreview(task.command)}`"
+                          @click.stop="selectTask(task.id)"
+                        >
+                          {{ commandPreview(task.command) }}
+                        </button>
+                        <span class="purpose-line">{{ task.purpose || '未填写目的' }}</span>
+                      </td>
+                      <td class="cell-host">
+                        <span class="host-name">{{ hostName(task.host_id) }}</span>
+                      </td>
+                      <td class="cell-terminal">
+                        <span class="terminal-name mono">{{ terminalName(task.terminal_id) }}</span>
+                      </td>
+                      <td class="cell-status">
+                        <StatusBadge :status="task.status" kind="task" :pulse="isTaskActive(task.status)" />
+                      </td>
+                      <td class="cell-exit">
+                        <span
+                          class="exit-code mono"
+                          :class="{
+                            ok: task.exit_code === 0,
+                            bad: typeof task.exit_code === 'number' && task.exit_code !== 0,
+                          }"
+                        >
+                          {{ task.exit_code === null || task.exit_code === undefined ? '-' : task.exit_code }}
+                        </span>
+                      </td>
+                      <td class="actor-cell">
+                        <span class="actor-id mono">{{ task.actor_id }}</span>
+                        <span class="actor-agent mono">{{ task.agent_id }}</span>
+                      </td>
+                      <td class="time-cell">
+                        <span class="time-relative">{{ relativeTime(task.created_at) }}</span>
+                        <span class="time-absolute mono">{{ formatDateTime(task.created_at) }}</span>
+                      </td>
+                      <td class="cell-actions">
+                        <RouterLink :to="`/tasks/${task.id}`" class="btn btn-ghost btn-xs" @click.stop>
+                          详情 <ArrowRight :size="11" aria-hidden="true" />
+                        </RouterLink>
+                      </td>
+                    </tr>
+                  </tbody>
+                  <tbody v-else key="empty"></tbody>
+                </Transition>
+              </table>
+            </div>
+            <div v-if="listEmpty" class="table-empty">
+              <EmptyState
+                v-if="tasks.length === 0 && !hasFilters"
+                compact
+                title="还没有任务"
+                description="在终端页面向主机提交命令后，任务状态、退出码与输出都会记录在这里。"
+              >
+                <template #icon><ListChecks :size="22" /></template>
+                <template #action>
+                  <RouterLink to="/terminals" class="btn btn-sm">
+                    <TerminalSquare :size="14" aria-hidden="true" /> 前往终端
+                  </RouterLink>
+                  <RouterLink to="/hosts" class="btn btn-ghost btn-sm">配置主机</RouterLink>
+                </template>
+              </EmptyState>
+              <EmptyState
+                v-else
+                compact
+                title="没有匹配的任务"
+                description="当前筛选条件下没有任务。清除筛选或调整搜索关键词后再试。"
+              >
+                <template #icon><Search :size="22" /></template>
+                <template #action>
+                  <button type="button" class="btn btn-ghost btn-sm" @click="clearFilters">清除筛选</button>
+                </template>
+              </EmptyState>
+            </div>
+            <div class="table-foot">
+              <span class="foot-info">已加载 {{ tasks.length }} 条 · 每页 {{ TASK_PAGE_SIZE }} 条</span>
+              <button
+                v-if="taskHasMore"
+                type="button"
+                class="btn btn-ghost btn-xs"
+                :disabled="loadingMore || refreshing"
+                @click="loadMoreTasks"
+              >
+                <Loader2 v-if="loadingMore" :size="11" class="spin" aria-hidden="true" />
+                <History v-else :size="11" aria-hidden="true" />
+                {{ loadingMore ? '加载中…' : '加载更早任务' }}
+              </button>
+            </div>
+          </div>
+
+          <Transition name="switch" mode="out-in">
+            <div v-if="loading" key="preview-skeleton" class="task-preview" aria-hidden="true">
+              <section class="card command-panel">
+                <div class="panel-header">
+                  <h2 class="panel-title"><SquareTerminal :size="15" /> 命令</h2>
+                </div>
+                <div class="sk-preview-body">
+                  <div class="skeleton-line sk-line w-80" />
+                  <div class="skeleton-line sk-line w-60" />
+                  <div class="skeleton-line sk-line w-70" />
+                </div>
+                <div class="command-meta"><div class="skeleton-line sk-line w-40" /></div>
+              </section>
+              <section class="output-sk">
+                <div class="sk-head"><div class="skeleton-line sk-line w-32" /></div>
+                <div class="sk-preview-body">
+                  <div class="skeleton-line sk-line w-90" />
+                  <div class="skeleton-line sk-line w-75" />
+                  <div class="skeleton-line sk-line w-84" />
+                  <div class="skeleton-line sk-line w-50" />
+                </div>
+                <div class="sk-foot"><div class="skeleton-line sk-line w-45" /></div>
+              </section>
+            </div>
+            <div v-else-if="showPreview" key="preview-live" class="task-preview">
+              <section class="card command-panel">
+                <div class="panel-header">
+                  <h2 class="panel-title"><SquareTerminal :size="15" /> 命令</h2>
+                  <div v-if="selectedTask" class="command-head-actions">
+                    <CopyButton :text="selectedTask.command" label="复制命令" />
+                    <RouterLink :to="`/tasks/${selectedTask.id}`" class="btn btn-ghost btn-xs">
+                      详情
+                    </RouterLink>
+                  </div>
+                </div>
+                <template v-if="selectedTask">
+                  <pre class="command-text">{{ selectedTask.command }}</pre>
+                  <div class="command-meta">
+                    <span
+                      v-if="selectedTask.purpose"
+                      class="meta-purpose"
+                      :title="`目的：${selectedTask.purpose}`"
+                    >
+                      目的：{{ selectedTask.purpose }}
+                    </span>
+                    <span v-else class="meta-purpose">未填写目的</span>
+                  </div>
+                </template>
+                <p v-else class="command-empty">在任务列表中选择一条任务，这里会显示完整命令。</p>
+              </section>
+
+              <OutputViewer
+                :task-id="selectedTask?.id ?? null"
+                :active="isTaskActive(selectedTask?.status)"
+                fill
+                empty-hint="选择任务后在此查看执行输出。"
+              />
+            </div>
+          </Transition>
+        </div>
+      </template>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .tasks-view {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  min-width: 0;
+  display: flex;
+  container-type: inline-size;
+}
+
+.tasks-page {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  height: calc(100dvh - var(--topbar-h) - 38px);
-  min-height: 520px;
 }
 
-.tasks-view > .filter-bar {
+/* ---------- 工具条：实测宽度阶梯（L0 完整 → L4 换行） ---------- */
+
+.tasks-bar {
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 8px;
+  padding: 8px 10px;
   margin-bottom: 0;
-}
-
-.filter-bar .field {
-  flex: 0 1 150px;
-  min-width: 120px;
-}
-.filter-bar .field.filter-grow {
-  flex: 1 1 180px;
-  max-width: 240px;
-  min-width: 150px;
-}
-.filter-bar .select,
-.filter-bar .input {
-  width: 100%;
   min-width: 0;
 }
 
-.search-inline {
+.bar-search {
   position: relative;
+  flex: none;
+  width: 240px;
+  max-width: 100%;
 }
-.search-inline svg {
+
+.bar-search-icon {
   position: absolute;
   left: 9px;
   top: 50%;
@@ -660,66 +771,179 @@ onMounted(async () => {
   color: var(--text-3);
   pointer-events: none;
 }
-.search-inline .input {
+
+.tasks-bar .bar-search-input {
+  width: 100%;
   padding-left: 28px;
 }
-.filter-reset {
-  align-self: flex-end;
-  margin-bottom: 3px;
+
+.bar-reset {
+  flex: none;
 }
 
 .tasks-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  flex-wrap: nowrap;
   margin-left: auto;
-  height: 32px;
-  align-items: center;
 }
 
-.tasks-fill {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+.active-pill {
+  white-space: nowrap;
 }
 
-.tasks-empty {
-  flex: 1;
-  min-height: 0;
-  display: flex;
+/* L1：收紧内边距与间距，搜索框收窄到 200px */
+.tasks-bar[data-level="1"],
+.tasks-bar[data-level="2"],
+.tasks-bar[data-level="3"],
+.tasks-bar[data-level="4"] {
+  padding: 6px 8px;
+  gap: 6px;
 }
-.tasks-empty :deep(.empty-state) {
-  flex: 1;
+
+.tasks-bar[data-level="1"] .bar-search {
+  width: 200px;
 }
+
+/* L2：搜索框收窄到 160px，刷新按钮收为圆形图标（保留 aria-label/title） */
+.tasks-bar[data-level="2"] .bar-search {
+  width: 160px;
+}
+
+.tasks-bar[data-level="2"] .refresh-text,
+.tasks-bar[data-level="3"] .refresh-text,
+.tasks-bar[data-level="4"] .refresh-text {
+  display: none;
+}
+
+.tasks-bar[data-level="2"] .refresh-btn,
+.tasks-bar[data-level="3"] .refresh-btn,
+.tasks-bar[data-level="4"] .refresh-btn {
+  width: 26px;
+  padding: 0;
+}
+
+/* L3：搜索框收窄到 140px，隐藏进行中计数胶囊，「查看最新」收为图标（保留 aria-label/title） */
+.tasks-bar[data-level="3"] .bar-search {
+  width: 140px;
+}
+
+.tasks-bar[data-level="3"] .active-pill,
+.tasks-bar[data-level="4"] .active-pill {
+  display: none;
+}
+
+.tasks-bar[data-level="3"] .follow-text,
+.tasks-bar[data-level="4"] .follow-text {
+  display: none;
+}
+
+.tasks-bar[data-level="3"] .follow-chip,
+.tasks-bar[data-level="4"] .follow-chip {
+  width: 26px;
+  padding: 0;
+}
+
+/* L4：允许换行，操作组独占一行靠右，搜索框自适应剩余宽度 */
+.tasks-bar[data-level="4"] {
+  flex-wrap: wrap;
+}
+
+.tasks-bar[data-level="4"] .bar-search {
+  width: auto;
+  flex: 1 1 160px;
+  min-width: 140px;
+}
+
+.tasks-bar[data-level="4"] .tasks-bar-right {
+  flex: 1 1 100%;
+  margin-left: 0;
+  justify-content: flex-end;
+}
+
+/* ---------- 列表与预览布局 ---------- */
 
 .tasks-split {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
+.tasks-split.is-empty {
+  flex: none;
+}
+
 .table-card {
   flex: 1 1 0;
   min-height: 150px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
+
+.table-card.is-empty {
+  flex: none;
+}
+
 .table-card .table-wrap {
   flex: 1;
   min-height: 0;
   overflow: auto;
 }
+
+.tasks-table {
+  width: 100%;
+  min-width: 1060px;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
 .tasks-table thead th {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: 2;
   background: var(--surface-1);
-  box-shadow: inset 0 -1px 0 var(--line-1);
+  border-bottom: 1px solid var(--line-1);
 }
-.tasks-table td {
+
+.tasks-table th.c-host {
+  width: 132px;
+}
+.tasks-table th.c-terminal {
+  width: 150px;
+}
+.tasks-table th.c-status {
+  width: 120px;
+}
+.tasks-table th.c-exit {
+  width: 72px;
+}
+.tasks-table th.c-actor {
+  width: 112px;
+}
+.tasks-table th.c-time {
+  width: 138px;
+}
+.tasks-table th.c-actions {
+  width: 78px;
+  text-align: right;
+}
+
+.tasks-table tbody td {
+  height: 38px;
   padding: 3px 10px;
+  vertical-align: middle;
+}
+
+.table-empty {
+  padding: 10px;
 }
 
 .table-foot {
@@ -735,9 +959,21 @@ onMounted(async () => {
   color: var(--text-3);
 }
 
+.foot-info {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 行与单元格 ---------- */
+
 .task-row {
   cursor: pointer;
 }
+
+.task-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .task-row.selected {
   background: var(--accent-soft);
 }
@@ -746,8 +982,7 @@ onMounted(async () => {
 }
 
 .command-cell {
-  max-width: 360px;
-  min-width: 170px;
+  min-width: 0;
 }
 .command-link {
   display: block;
@@ -781,9 +1016,79 @@ onMounted(async () => {
   white-space: nowrap;
 }
 
+.cell-host span,
+.cell-terminal span,
+.actor-cell span,
+.time-cell span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.host-name {
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.terminal-name {
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+.cell-status :deep(.status-badge) {
+  max-width: 100%;
+}
+
+.cell-exit {
+  text-align: right;
+}
+
+.exit-code {
+  font-size: 12px;
+  color: var(--text-3);
+}
+.exit-code.ok {
+  color: var(--success);
+}
+.exit-code.bad {
+  color: var(--danger);
+}
+
+.actor-cell span {
+  line-height: 1.3;
+}
+
+.actor-id {
+  font-size: 10.5px;
+  color: var(--text-2);
+}
+.actor-agent {
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--text-3);
+}
+
+.time-cell span {
+  line-height: 1.3;
+}
+
+.time-relative {
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+.time-absolute {
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--text-3);
+}
+
+/* ---------- 预览区 ---------- */
+
 .task-preview {
   flex: 1 1 0;
   min-height: 170px;
+  min-width: 0;
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   gap: 10px;
@@ -848,76 +1153,130 @@ onMounted(async () => {
   text-align: center;
 }
 
-.target-cell span {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.target-host {
-  font-size: 12px;
-  color: var(--text-2);
-}
-.target-terminal {
-  margin-top: 2px;
-  font-size: 10px;
-  color: var(--text-3);
-}
-.exit-code {
-  font-size: 12px;
-  color: var(--text-3);
-}
-.exit-code.ok {
-  color: var(--success);
-}
-.exit-code.bad {
-  color: var(--danger);
-}
-.actor-cell span {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.actor-id {
-  font-size: 10.5px;
-  color: var(--text-2);
-}
-.actor-agent {
-  margin-top: 2px;
-  font-size: 10px;
-  color: var(--text-3);
-}
-.time-cell span {
-  display: block;
-  white-space: nowrap;
-}
-.time-relative {
-  font-size: 11.5px;
-  color: var(--text-2);
-}
-.time-absolute {
-  margin-top: 2px;
-  font-size: 10px;
-  color: var(--text-3);
+/* ---------- 骨架屏 ---------- */
+
+.sk-line {
+  height: 12px;
+  max-width: 100%;
 }
 
-@media (max-width: 620px) {
-  .tasks-bar-right {
-    margin-left: 0;
-    width: 100%;
-    height: auto;
-    min-height: 30px;
-    justify-content: flex-end;
-  }
+.sk-sub {
+  height: 8px;
+  margin-top: 5px;
 }
 
-@media (max-width: 900px) {
-  .tasks-view {
-    height: auto;
-    min-height: 0;
+.sk-pill {
+  width: 58px;
+  height: 20px;
+  border-radius: var(--radius-pill);
+}
+
+.sk-right {
+  margin-left: auto;
+}
+
+.w-32 {
+  width: 32%;
+}
+.w-40 {
+  width: 40%;
+}
+.w-42 {
+  width: 42%;
+}
+.w-45 {
+  width: 45%;
+}
+.w-50 {
+  width: 50%;
+}
+.w-55 {
+  width: 55%;
+}
+.w-60 {
+  width: 60%;
+}
+.w-70 {
+  width: 70%;
+}
+.w-75 {
+  width: 75%;
+}
+.w-80 {
+  width: 80%;
+}
+.w-84 {
+  width: 84%;
+}
+.w-90 {
+  width: 90%;
+}
+
+.sk-preview-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+}
+
+.output-sk {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-16);
+  background: var(--surface-1);
+  overflow: hidden;
+}
+
+.sk-head,
+.sk-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding: 10px 12px;
+}
+
+.sk-head {
+  border-bottom: 1px solid var(--line-1);
+  background: var(--surface-2);
+}
+
+.sk-foot {
+  border-top: 1px solid var(--line-1);
+}
+
+/* ---------- 骨架 → 内容 / 筛选结果切换 ---------- */
+
+.switch-enter-active {
+  transition:
+    opacity var(--dur-2) var(--ease),
+    transform var(--dur-2) var(--ease);
+}
+
+.switch-leave-active {
+  transition: opacity var(--dur-1) var(--ease);
+}
+
+.switch-enter-from {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+.switch-leave-to {
+  opacity: 0;
+}
+
+/* ---------- 窄容器：自然高度 + 限高表格 + 上下堆叠预览 ---------- */
+
+@container (max-width: 760px) {
+  .tasks-page {
+    flex: none;
   }
-  .tasks-split {
+  .tasks-split,
+  .tasks-split.is-empty {
     flex: none;
   }
   .table-card {
@@ -936,6 +1295,9 @@ onMounted(async () => {
     min-height: 320px;
     max-height: 60vh;
   }
+  .task-preview .output-sk {
+    min-height: 320px;
+    max-height: 60vh;
+  }
 }
-
 </style>

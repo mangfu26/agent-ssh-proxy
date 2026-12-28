@@ -24,7 +24,6 @@ import {
   TriangleAlert,
 } from 'lucide-vue-next'
 import ErrorNote from '../components/ErrorNote.vue'
-import LoadingBlock from '../components/LoadingBlock.vue'
 import CopyButton from '../components/CopyButton.vue'
 import { api } from '../api/endpoints'
 import type { AutostartStatus, Settings, SettingsInput } from '../api/types'
@@ -121,16 +120,16 @@ const statusPillText = computed(() => {
   }
 })
 const healthTime = computed(() =>
-  healthCheckedAt.value ? healthCheckedAt.value.toLocaleTimeString('zh-CN', { hour12: false }) : '—',
+  healthCheckedAt.value ? healthCheckedAt.value.toLocaleTimeString('zh-CN', { hour12: false }) : '-',
 )
 
 const readOnlyFields = computed(() => {
   const value = settings.value
   return [
-    { label: '监听地址', key: 'listen', value: value?.listen ?? '—', icon: Network },
-    { label: '数据目录', key: 'data_dir', value: value?.data_dir ?? '—', icon: Database },
-    { label: 'MCP 端点', key: 'mcp_endpoint', value: value?.mcp_endpoint ?? '—', icon: PlugZap },
-    { label: '服务版本', key: 'version', value: value?.version ?? '—', icon: Server },
+    { label: '监听地址', key: 'listen', value: value?.listen ?? '-', icon: Network },
+    { label: '数据目录', key: 'data_dir', value: value?.data_dir ?? '-', icon: Database },
+    { label: 'MCP 端点', key: 'mcp_endpoint', value: value?.mcp_endpoint ?? '-', icon: PlugZap },
+    { label: '服务版本', key: 'version', value: value?.version ?? '-', icon: Server },
   ]
 })
 
@@ -152,7 +151,7 @@ const runtimeFields: RuntimeField[] = [
     min: 1,
     max: 10080,
     unit: '分钟',
-    hint: '终端空闲超过该时长后可能被回收。范围 1–10080 分钟。',
+    hint: '范围 1–10080，空闲超时回收。',
   },
   {
     key: 'max_terminals_per_host',
@@ -160,7 +159,7 @@ const runtimeFields: RuntimeField[] = [
     min: 1,
     max: 100,
     unit: '个',
-    hint: '单台主机同时存在的终端数量上限。范围 1–100。',
+    hint: '范围 1–100，达到上限拒绝新建。',
   },
   {
     key: 'task_output_limit_mib',
@@ -168,7 +167,7 @@ const runtimeFields: RuntimeField[] = [
     min: 1,
     max: 1024,
     unit: 'MiB',
-    hint: '超出后只保留尾部输出并标记截断。范围 1–1024 MiB。',
+    hint: '范围 1–1024，超出保留尾部并截断。',
   },
 ]
 
@@ -294,10 +293,10 @@ const autostartStateTitle = computed(() => {
 const autostartBadge = computed(() => {
   const current = autostart.value
   if (!current) return { text: '', cls: '' }
-  if (!current.supported) return { text: '不支持', cls: 'warn' }
-  if (current.stale) return { text: '注册已过期', cls: 'warn' }
-  if (current.enabled) return { text: '已开启', cls: 'accent' }
-  return { text: '未开启', cls: '' }
+  if (!current.supported) return { text: '不支持', cls: 'muted' }
+  if (current.stale) return { text: '注册已过期', cls: 'err' }
+  if (current.enabled) return { text: '已开启', cls: 'ok' }
+  return { text: '未开启', cls: 'muted' }
 })
 
 function syncAutostart(value: AutostartStatus | null) {
@@ -454,10 +453,17 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="settings-view">
+  <div class="settings-view" :aria-busy="loading || refreshing ? 'true' : undefined">
     <div class="toolbar settings-toolbar">
       <div class="toolbar-group">
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="refreshing" @click="refreshAll">
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm"
+          :disabled="refreshing"
+          aria-label="刷新"
+          title="刷新"
+          @click="refreshAll"
+        >
           <RefreshCw :size="13" :class="{ spin: refreshing }" />
           刷新
         </button>
@@ -466,11 +472,150 @@ onMounted(async () => {
 
     <ErrorNote v-if="loadError" :message="loadError" detail="无法读取服务设置。" retryable @retry="load()" />
 
-    <div v-if="loading" class="card">
-      <LoadingBlock label="正在读取服务设置…" />
-    </div>
+    <Transition name="switch" mode="out-in">
+      <div v-if="loading" key="skeleton" class="settings-skeleton" role="status" aria-live="polite">
+        <span class="sr-only">正在读取服务设置…</span>
+        <div class="settings-skeleton-body" aria-hidden="true">
+          <section class="status-grid">
+            <div class="card sk-card sk-service">
+              <div class="panel-header">
+                <div class="sk-stack">
+                  <span class="skeleton-line sk-w24"></span>
+                  <span class="skeleton-line sk-w52"></span>
+                </div>
+                <span class="skeleton sk-pill"></span>
+              </div>
+              <div class="sk-mini-stats">
+                <div v-for="n in 3" :key="n" class="sk-stack sk-grow">
+                  <span class="skeleton-line sk-w24"></span>
+                  <span class="skeleton-line sk-w48"></span>
+                </div>
+              </div>
+            </div>
 
-    <template v-else-if="settings">
+            <div class="card sk-card sk-readonly">
+              <div class="panel-header">
+                <div class="sk-stack">
+                  <span class="skeleton-line sk-w24"></span>
+                  <span class="skeleton-line sk-w52"></span>
+                </div>
+                <span class="skeleton sk-pill"></span>
+              </div>
+              <div class="settings-grid">
+                <div v-for="n in 4" :key="n" class="setting-row">
+                  <span class="skeleton sk-setting-icon"></span>
+                  <div class="sk-stack sk-grow">
+                    <span class="skeleton-line sk-w32"></span>
+                    <span class="skeleton-line sk-w64"></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="card sk-card sk-runtime">
+            <div class="panel-header">
+              <div class="sk-stack">
+                <span class="skeleton-line sk-w24"></span>
+                <span class="skeleton-line sk-w44"></span>
+              </div>
+              <span class="skeleton sk-pill"></span>
+            </div>
+            <div class="sk-section-body">
+              <div class="runtime-grid">
+                <div v-for="n in 3" :key="n" class="sk-stack">
+                  <span class="skeleton-line sk-w40"></span>
+                  <span class="skeleton sk-input"></span>
+                  <span class="skeleton-line sk-w80"></span>
+                </div>
+              </div>
+              <div class="sk-actions">
+                <span class="skeleton sk-btn"></span>
+              </div>
+            </div>
+          </section>
+
+          <section class="card sk-card sk-autostart">
+            <div class="panel-header">
+              <div class="sk-stack">
+                <span class="skeleton-line sk-w20"></span>
+                <span class="skeleton-line sk-w48"></span>
+              </div>
+              <span class="skeleton sk-pill"></span>
+            </div>
+            <div class="sk-section-body">
+              <div class="sk-row">
+                <span class="skeleton sk-switch"></span>
+                <div class="sk-stack sk-grow">
+                  <span class="skeleton-line sk-w32"></span>
+                  <span class="skeleton-line sk-w56"></span>
+                </div>
+              </div>
+              <div class="sk-stack">
+                <span class="skeleton-line sk-w32"></span>
+                <span class="skeleton sk-block"></span>
+              </div>
+            </div>
+          </section>
+
+          <section class="card sk-card sk-mcp">
+            <div class="panel-header">
+              <div class="sk-stack">
+                <span class="skeleton-line sk-w24"></span>
+                <span class="skeleton-line sk-w48"></span>
+              </div>
+              <span class="skeleton sk-pill"></span>
+            </div>
+            <div class="sk-section-body">
+              <div class="sk-stack">
+                <span class="skeleton-line sk-w20"></span>
+                <span class="skeleton sk-input"></span>
+              </div>
+              <div class="sk-stack">
+                <span class="skeleton-line sk-w20"></span>
+                <span class="skeleton sk-input"></span>
+              </div>
+              <div class="sk-stack">
+                <span class="skeleton-line sk-w20"></span>
+                <span class="skeleton sk-block"></span>
+              </div>
+              <div class="sk-stack">
+                <span class="skeleton-line sk-w20"></span>
+                <span class="skeleton sk-block sk-block-sm"></span>
+              </div>
+            </div>
+          </section>
+
+          <div class="bottom-grid">
+            <section class="card sk-card sk-startup">
+              <div class="panel-header">
+                <span class="skeleton-line sk-w32"></span>
+              </div>
+              <ul class="startup-list">
+                <li v-for="n in 4" :key="n" class="sk-list-item">
+                  <span class="skeleton sk-dot"></span>
+                  <div class="sk-stack sk-grow">
+                    <span class="skeleton-line sk-w24"></span>
+                    <span class="skeleton-line sk-w80"></span>
+                  </div>
+                </li>
+              </ul>
+            </section>
+            <section class="card sk-card sk-logout">
+              <div class="panel-header">
+                <span class="skeleton-line sk-w32"></span>
+              </div>
+              <div class="sk-section-body">
+                <span class="skeleton sk-block-sm"></span>
+                <span class="skeleton-line sk-w80"></span>
+                <span class="skeleton sk-btn"></span>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+
+      <div v-else-if="settings" key="content" class="settings-content">
       <section class="status-grid">
         <div class="card service-card">
           <div class="panel-header">
@@ -486,7 +631,7 @@ onMounted(async () => {
           <dl class="mini-stats">
             <div>
               <dt>版本</dt>
-              <dd class="mono">{{ health?.version || settings.version || '—' }}</dd>
+              <dd class="mono">{{ health?.version || settings.version || '-' }}</dd>
             </div>
             <div>
               <dt>最近检测</dt>
@@ -508,7 +653,7 @@ onMounted(async () => {
           <div class="panel-header">
             <div>
               <h2 class="panel-title"><Settings2 :size="15" /> 服务设置</h2>
-              <p class="panel-sub">监听地址、数据目录与版本由启动配置决定，界面不能修改。</p>
+              <p class="panel-sub">由启动配置决定，界面只读。</p>
             </div>
             <span class="badge"><ShieldCheck :size="10" /> 只读</span>
           </div>
@@ -519,7 +664,7 @@ onMounted(async () => {
                 <span class="setting-label">{{ field.label }}</span>
                 <code class="setting-value">{{ field.value }}</code>
               </div>
-              <CopyButton v-if="field.value !== '—'" :text="field.value" compact />
+              <CopyButton v-if="field.value !== '-'" :text="field.value" compact />
             </div>
           </div>
         </div>
@@ -527,11 +672,8 @@ onMounted(async () => {
 
       <section class="card runtime-card">
         <div class="panel-header">
-          <div>
-            <h2 class="panel-title"><SlidersHorizontal :size="15" /> 运行时设置</h2>
-            <p class="panel-sub">这三个参数可在界面调整，保存后立即写回服务端。</p>
-          </div>
-          <span class="badge accent">可保存</span>
+          <h2 class="panel-title"><SlidersHorizontal :size="15" /> 运行时设置</h2>
+          <span class="badge muted">可保存</span>
         </div>
 
         <form class="runtime-body" @submit.prevent="saveRuntimeSettings">
@@ -563,7 +705,7 @@ onMounted(async () => {
 
           <p class="runtime-note">
             <Info :size="12" />
-            空闲超时与终端上限立即生效，输出上限对之后提交的任务生效。
+            超时与终端上限立即生效，输出上限仅影响新任务。
           </p>
 
           <div class="runtime-actions">
@@ -580,7 +722,7 @@ onMounted(async () => {
         <div class="panel-header">
           <div>
             <h2 class="panel-title"><Power :size="15" /> 自启动</h2>
-            <p class="panel-sub">控制系统登录时是否自动启动本服务，注册信息由操作系统保存。</p>
+            <p class="panel-sub">登录系统时自动启动本服务。</p>
           </div>
           <span v-if="autostart" class="badge" :class="autostartBadge.cls">{{ autostartBadge.text }}</span>
         </div>
@@ -594,7 +736,10 @@ onMounted(async () => {
             @retry="loadAutostart()"
           />
 
-          <LoadingBlock v-else-if="!autostart" label="正在读取自启动状态…" />
+          <div v-else-if="!autostart" class="autostart-skeleton" aria-hidden="true">
+            <span class="skeleton-line autostart-sk-line"></span>
+            <span class="skeleton-line autostart-sk-line short"></span>
+          </div>
 
           <template v-else>
             <div class="autostart-control">
@@ -670,9 +815,9 @@ onMounted(async () => {
         <div class="panel-header">
           <div>
             <h2 class="panel-title"><PlugZap :size="15" /> MCP 接入</h2>
-            <p class="panel-sub">使用服务端真实地址与当前访问令牌配置 MCP 客户端。</p>
+            <p class="panel-sub">用当前地址与令牌配置 MCP 客户端。</p>
           </div>
-          <span class="badge accent">/mcp</span>
+          <span class="badge muted">/mcp</span>
         </div>
 
         <div class="mcp-body">
@@ -682,7 +827,7 @@ onMounted(async () => {
               <code class="copy-value">{{ mcpUrl }}</code>
               <CopyButton :text="mcpUrl" label="复制地址" />
             </div>
-            <span class="field-hint">地址由当前页面 origin 与服务的 mcp_endpoint 组合得出。</span>
+            <span class="field-hint">由页面 origin 与 <code>mcp_endpoint</code> 组合。</span>
           </div>
 
           <div class="field">
@@ -705,7 +850,7 @@ onMounted(async () => {
             </div>
             <span class="field-hint warning-hint">
               <TriangleAlert :size="11" />
-              令牌等同于服务访问权限。复制后请勿粘贴到不可信位置，界面不会向其他方发送令牌。
+              令牌等同于访问权限，请勿粘贴到不可信位置。
             </span>
           </div>
 
@@ -727,15 +872,15 @@ onMounted(async () => {
               <pre>{{ maskedConfigJson }}</pre>
             </div>
             <span class="field-hint">
-              通用示例：不同 MCP 客户端字段命名可能不同（如 <code>mcpServers</code> / <code>url</code> /
-              <code>headers</code>），请按客户端文档调整。复制按钮写入的是真实令牌配置。
+              客户端字段命名可能不同（如 <code>mcpServers</code> / <code>url</code> /
+              <code>headers</code>）；复制写入真实令牌。
             </span>
           </div>
 
           <div class="login-link-row">
             <div>
               <span class="field-label">快捷登录链接</span>
-              <span class="field-hint">打开链接会自动把 <code>#token=…</code> 存入 sessionStorage 并移除 hash。</span>
+              <span class="field-hint">打开后保存令牌到本标签页并清除 <code>#token=…</code>。</span>
             </div>
             <div class="copy-row">
               <code class="copy-value">{{ tokenRevealed ? loginLink : loginLink.replace(token, maskedToken) }}</code>
@@ -756,8 +901,8 @@ onMounted(async () => {
               <div>
                 <strong>监听与数据目录</strong>
                 <p>
-                  当前监听 <code>{{ settings.listen }}</code>，数据保存在
-                  <code>{{ settings.data_dir }}</code>。这些值由服务启动配置决定，修改需调整部署配置并重启。
+                  监听 <code>{{ settings.listen }}</code>，数据目录
+                  <code>{{ settings.data_dir }}</code>；修改需调整启动配置并重启。
                 </p>
               </div>
             </li>
@@ -766,9 +911,9 @@ onMounted(async () => {
               <div>
                 <strong>空闲与容量</strong>
                 <p>
-                  终端空闲 {{ settings.idle_timeout_minutes }} 分钟后可能被回收；每主机最多
-                  {{ settings.max_terminals_per_host }} 个终端，达到上限时服务端会拒绝创建。单任务输出上限为
-                  {{ settings.task_output_limit_mib }} MiB，超出部分只保留尾部并标记截断。
+                  空闲 {{ settings.idle_timeout_minutes }} 分钟回收 · 每主机上限
+                  {{ settings.max_terminals_per_host }} 个终端 · 输出上限
+                  {{ settings.task_output_limit_mib }} MiB（超出截断）。
                 </p>
               </div>
             </li>
@@ -776,23 +921,20 @@ onMounted(async () => {
               <ShieldCheck :size="13" />
               <div>
                 <strong>同源与令牌</strong>
-                <p>
-                  API 使用 Bearer 令牌鉴权并校验同源。令牌仅存于本标签页；静态页面本身不需要鉴权，但所有
-                  <code>/api</code> 请求都会携带令牌。
-                </p>
+                <p>Bearer 令牌鉴权并校验同源；令牌仅存于本标签页。</p>
               </div>
             </li>
             <li>
               <Blocks :size="13" />
               <div>
                 <strong>审批能力</strong>
-                <p>审批状态为服务端扩展预留，当前 Web 控制台不提供审批操作，避免误以为可在此完成审批。</p>
+                <p>审批为扩展预留，当前控制台不提供审批操作。</p>
               </div>
             </li>
           </ul>
           <div class="startup-foot">
             <TriangleAlert :size="12" />
-            本页只有「运行时设置」可以保存；监听地址与数据目录由启动配置决定，修改需调整部署配置并重启服务。
+            本页仅「运行时设置」可保存；监听与数据目录需改启动配置并重启。
           </div>
         </section>
 
@@ -805,10 +947,10 @@ onMounted(async () => {
               <KeyRound :size="15" />
               <div>
                 <strong>当前标签页已连接</strong>
-                <span>令牌保存在 sessionStorage，关闭标签页后自动失效。</span>
+                <span>令牌仅存本标签页，关闭后失效。</span>
               </div>
             </div>
-            <p class="logout-hint">退出会清除当前标签页的令牌，并返回连接页面。服务端不会因此失效。</p>
+            <p class="logout-hint">清除本标签页令牌并返回连接页，服务端不受影响。</p>
             <button type="button" class="btn btn-danger btn-block" :disabled="loggingOut" @click="logout">
               <Loader2 v-if="loggingOut" :size="14" class="spin" />
               <LogOut v-else :size="14" />
@@ -817,7 +959,8 @@ onMounted(async () => {
           </div>
         </section>
       </div>
-    </template>
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -1199,22 +1342,205 @@ onMounted(async () => {
   color: var(--text-3);
 }
 
-.settings-view {
+/* ---------- 骨架屏 ---------- */
+
+.autostart-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0;
+}
+.autostart-sk-line {
+  width: 60%;
+  height: 12px;
+}
+.autostart-sk-line.short {
+  width: 40%;
+}
+
+.settings-skeleton,
+.settings-content {
   min-width: 0;
 }
 
-@media (max-width: 1050px) {
+.sk-card {
+  min-width: 0;
+  overflow: hidden;
+}
+.sk-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.sk-grow {
+  flex: 1;
+  min-width: 0;
+}
+.sk-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.sk-pill {
+  width: 54px;
+  height: 22px;
+  flex: none;
+  border-radius: var(--radius-pill);
+}
+.sk-setting-icon {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: var(--radius-8);
+}
+.sk-dot {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border-radius: var(--radius-8);
+}
+.sk-input {
+  width: 100%;
+  height: 32px;
+  border-radius: var(--radius-12);
+}
+.sk-block {
+  width: 100%;
+  height: 70px;
+  border-radius: var(--radius-12);
+}
+.sk-block-sm {
+  width: 100%;
+  height: 44px;
+  border-radius: var(--radius-12);
+}
+.sk-mcp .sk-block-sm {
+  height: 120px;
+}
+.sk-btn {
+  width: 92px;
+  height: 26px;
+  flex: none;
+  border-radius: var(--radius-pill);
+}
+.sk-switch {
+  width: 34px;
+  height: 18px;
+  flex: none;
+  border-radius: var(--radius-pill);
+}
+.sk-w20 {
+  width: 20%;
+}
+.sk-w24 {
+  width: 24%;
+}
+.sk-w32 {
+  width: 32%;
+}
+.sk-w40 {
+  width: 40%;
+}
+.sk-w44 {
+  width: 44%;
+}
+.sk-w48 {
+  width: 48%;
+}
+.sk-w52 {
+  width: 52%;
+}
+.sk-w56 {
+  width: 56%;
+}
+.sk-w64 {
+  width: 64%;
+}
+.sk-w80 {
+  width: 80%;
+}
+
+.sk-mini-stats {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+}
+.sk-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px 14px;
+}
+.sk-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+.sk-service,
+.sk-readonly {
+  min-height: 160px;
+}
+.sk-runtime,
+.sk-autostart,
+.sk-mcp {
+  margin-bottom: 12px;
+}
+.sk-runtime {
+  min-height: 236px;
+}
+.sk-autostart {
+  min-height: 226px;
+}
+.sk-mcp {
+  min-height: 380px;
+}
+.sk-startup {
+  min-height: 300px;
+}
+.sk-logout {
+  min-height: 210px;
+}
+
+/* 骨架 → 内容：整体淡入 + 上移 4px */
+.switch-enter-active {
+  transition:
+    opacity var(--dur-2) var(--ease),
+    transform var(--dur-2) var(--ease);
+}
+.switch-leave-active {
+  transition: opacity var(--dur-1) var(--ease);
+}
+.switch-enter-from {
+  opacity: 0;
+  transform: translateY(4px);
+}
+.switch-leave-to {
+  opacity: 0;
+}
+
+.settings-view {
+  container-type: inline-size;
+  min-width: 0;
+}
+
+/* ---------- 数据区块：容器查询 ---------- */
+
+@container (max-width: 860px) {
   .status-grid,
   .bottom-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-@media (max-width: 860px) {
+
+@container (max-width: 660px) {
   .runtime-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-@media (max-width: 620px) {
+
+@container (max-width: 560px) {
   .settings-grid {
     grid-template-columns: minmax(0, 1fr);
   }

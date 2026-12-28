@@ -23,7 +23,8 @@ export function dismissToast(id: number): void {
 export function pushToast(kind: ToastKind, title: string, message?: string): number {
   const id = nextId++
   toasts.value = [...toasts.value, { id, kind, title, message }]
-  const ttl = kind === 'error' ? 8000 : kind === 'warning' ? 6000 : 4200
+  // 停留统一 ≤2.6s，自动消失（离开动画另计）
+  const ttl = 2600
   window.setTimeout(() => dismissToast(id), ttl)
   return id
 }

@@ -65,6 +65,7 @@ function submit() {
     :title="host ? '编辑主机' : '添加主机'"
     subtitle="主机只保存连接地址；用户名与凭据在「连接身份」中单独管理。"
     size="md"
+    :busy="pending"
     @close="emit('close')"
   >
     <form class="form-stack" @submit.prevent="submit">
@@ -105,7 +106,7 @@ function submit() {
       <p v-if="localError || error" class="field-error" role="alert">{{ localError || error }}</p>
 
       <div class="form-actions">
-        <button type="button" class="btn btn-ghost" @click="emit('close')">取消</button>
+        <button type="button" class="btn btn-ghost" :disabled="pending" @click="emit('close')">取消</button>
         <button type="submit" class="btn btn-primary" :disabled="pending">
           <Loader2 v-if="pending" :size="14" class="spin" />
           <Save v-else :size="14" />

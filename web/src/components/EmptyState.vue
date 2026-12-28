@@ -18,8 +18,10 @@ withDefaults(
         <Inbox :size="16" :stroke-width="1.7" />
       </slot>
     </div>
-    <h3>{{ title }}</h3>
-    <p v-if="description">{{ description }}</p>
+    <div class="empty-body">
+      <h3>{{ title }}</h3>
+      <p v-if="description">{{ description }}</p>
+    </div>
     <div v-if="$slots.action" class="empty-action">
       <slot name="action" />
     </div>
@@ -29,21 +31,18 @@ withDefaults(
 <style scoped>
 .empty-state {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 18px 14px;
-  text-align: center;
+  gap: 10px;
+  padding: 12px;
   border-radius: var(--radius-12);
-  border: 1px dashed var(--line-2);
-  background: var(--bg);
+  border: 1px solid var(--line-1);
+  background: var(--surface-2);
+  text-align: left;
 }
 
 .empty-state.compact {
-  padding: 12px 10px;
-  border-style: solid;
-  border-color: var(--line-1);
+  gap: 8px;
+  padding: 8px 10px;
 }
 
 .empty-icon {
@@ -52,33 +51,63 @@ withDefaults(
   flex: none;
   display: grid;
   place-items: center;
-  margin-bottom: 4px;
   border-radius: var(--radius-12);
-  border: 1px solid var(--line-2);
-  background: var(--surface-2);
+  border: 1px solid var(--line-1);
+  background: var(--surface-1);
   color: var(--text-3);
+}
+
+.empty-state.compact .empty-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-8);
+}
+
+.empty-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 h3 {
   margin: 0;
   font-size: 12.5px;
   font-weight: 600;
+  line-height: 1.4;
   color: var(--text-1);
+  overflow-wrap: anywhere;
 }
 
 p {
   margin: 0;
-  max-width: 44ch;
   font-size: 11.5px;
   line-height: 1.55;
   color: var(--text-2);
+  overflow-wrap: anywhere;
 }
 
 .empty-action {
-  margin-top: 8px;
+  flex: none;
   display: flex;
+  align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  justify-content: center;
+  justify-content: flex-end;
+}
+
+@media (max-width: 520px) {
+  .empty-state {
+    flex-wrap: wrap;
+  }
+  .empty-action {
+    flex-basis: 100%;
+    justify-content: flex-start;
+    padding-left: 42px;
+  }
+  .empty-state.compact .empty-action {
+    padding-left: 36px;
+  }
 }
 </style>

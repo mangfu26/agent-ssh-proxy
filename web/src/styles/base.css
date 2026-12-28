@@ -31,12 +31,12 @@
   --text-2: #9ba7b5;
   --text-3: #788391;
 
-  /* 品牌强调色（保留青色品牌，收敛为 Calm 用度） */
-  --accent: #3ccad8;
-  --accent-hover: #5fd9e5;
-  --accent-ink: #042027;
-  --accent-soft: rgba(60, 202, 216, 0.13);
-  --accent-line: rgba(60, 202, 216, 0.34);
+  /* 强调色（单一琥珀色，Calm UI 默认） */
+  --accent: #e3a65b;
+  --accent-hover: #efb672;
+  --accent-ink: #211607;
+  --accent-soft: rgba(227, 166, 91, 0.13);
+  --accent-line: rgba(227, 166, 91, 0.34);
 
   /* 语义色（仅 success / danger / info；warn 统一映射到 accent） */
   --success: #68c193;
@@ -121,20 +121,20 @@ html[data-theme="light"] {
   --text-2: #4a5766;
   --text-3: #667381;
 
-  --accent: #0c6f7d;
-  --accent-hover: #0a5d69;
+  --accent: #a96618;
+  --accent-hover: #8f5510;
   --accent-ink: #ffffff;
-  --accent-soft: rgba(12, 111, 125, 0.11);
-  --accent-line: rgba(12, 111, 125, 0.32);
+  --accent-soft: rgba(190, 112, 22, 0.11);
+  --accent-line: rgba(190, 112, 22, 0.32);
 
   --success: #2f8c61;
   --success-soft: rgba(47, 140, 97, 0.11);
   --success-line: rgba(47, 140, 97, 0.28);
   --success-ink: #ffffff;
-  --danger: #b8443c;
-  --danger-soft: rgba(184, 68, 60, 0.1);
-  --danger-line: rgba(184, 68, 60, 0.28);
-  --danger-hover: #a13831;
+  --danger: #c85048;
+  --danger-soft: rgba(200, 80, 72, 0.1);
+  --danger-line: rgba(200, 80, 72, 0.28);
+  --danger-hover: #b2413a;
   --danger-ink: #ffffff;
   --info: #3a70b0;
   --info-soft: rgba(58, 112, 176, 0.1);
@@ -291,8 +291,11 @@ button:disabled {
 .app-shell {
   display: grid;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   grid-template-areas: "sidebar main";
-  min-height: 100dvh;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .app-main {
@@ -300,11 +303,16 @@ button:disabled {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: 100dvh;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
 }
 
+/* 唯一页面级纵向滚动容器；页面可在内部用 flex: 1; min-height: 0 填满剩余高度 */
 .app-content {
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   width: 100%;
   min-width: 0;
   margin: 0;
@@ -585,13 +593,23 @@ html[data-motion="reduced"] .spinner {
   }
 }
 
-html[data-motion="reduced"] .skeleton {
+/* 骨架屏：固定高度胶囊行，呼吸明暗、不扫光 */
+.skeleton-line {
+  height: 12px;
+  border-radius: var(--radius-pill);
+  background: var(--skeleton-bg);
+  animation: skeleton-breathe 1.8s ease-in-out infinite;
+}
+
+html[data-motion="reduced"] .skeleton,
+html[data-motion="reduced"] .skeleton-line {
   animation: none;
   opacity: 1;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html:not([data-motion="full"]) .skeleton {
+  html:not([data-motion="full"]) .skeleton,
+  html:not([data-motion="full"]) .skeleton-line {
     animation: none;
     opacity: 1;
   }
@@ -1086,18 +1104,8 @@ table.data-table {
   cursor: pointer;
 }
 
-/* 响应式列优先级辅助类（供后续视图按宽度隐藏次要列） */
-@media (max-width: 760px) {
-  .col-secondary {
-    display: none !important;
-  }
-}
-
-@media (max-width: 680px) {
-  .col-tertiary {
-    display: none !important;
-  }
-}
+/* 列宽与响应式：数据表保持所有列可见，列压到最小宽度后在表格内横向滚动，
+   不再通过隐藏 .col-secondary / .col-tertiary 列腾空间。 */
 
 /* ---------- Badges / pills / chips / segmented ---------- */
 
@@ -1230,6 +1238,7 @@ table.data-table {
 }
 
 .segmented {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 2px;
