@@ -709,6 +709,44 @@ textarea.code-area {
   min-height: 120px;
 }
 
+/* 原生外观清理：浏览器自带的密码显示/清除按钮、数字步进与搜索清除一律隐藏，
+   统一使用设计系统中的自定义控件（密码框的眼睛按钮由各表单提供）。 */
+input::-ms-reveal,
+input::-ms-clear {
+  display: none;
+}
+
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+input[type="search"]::-webkit-search-decoration,
+input[type="search"]::-webkit-search-cancel-button,
+input[type="search"]::-webkit-search-results-button,
+input[type="search"]::-webkit-search-results-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+textarea:-webkit-autofill,
+textarea:-webkit-autofill:hover,
+textarea:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--text-1);
+  caret-color: var(--text-1);
+  box-shadow: 0 0 0 1000px var(--bg) inset;
+  transition: background-color var(--dur-3) var(--ease);
+}
+
 .input-pill {
   border-radius: var(--radius-pill);
   padding-left: 30px;

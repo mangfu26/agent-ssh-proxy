@@ -17,7 +17,7 @@ import {
 } from 'lucide-vue-next'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorNote from '../components/ErrorNote.vue'
-import ColumnFilter from '../components/ColumnFilter.vue'
+import AppSelect from '../components/AppSelect.vue'
 import CredentialDialog from '../components/CredentialDialog.vue'
 import CopyButton from '../components/CopyButton.vue'
 import { api } from '../api/endpoints'
@@ -49,9 +49,17 @@ const barEl = ref<HTMLElement | null>(null)
 useFitLadder(barEl, { maxLevel: 4 })
 
 const typeFilterOptions = [
+  { value: '', label: '全部类型' },
   { value: 'password', label: '密码' },
   { value: 'private_key', label: '私钥' },
 ]
+
+const typeFilterModel = computed({
+  get: () => typeFilter.value,
+  set: (value: string | number) => {
+    typeFilter.value = String(value)
+  },
+})
 
 const hasFilters = computed(() => Boolean(typeFilter.value || search.value.trim()))
 
@@ -66,8 +74,6 @@ const filtered = computed(() => {
 
 const passwordCount = computed(() => credentials.value.filter((c) => c.type === 'password').length)
 const keyCount = computed(() => credentials.value.filter((c) => c.type === 'private_key').length)
-
-const listEmpty = computed(() => !loading.value && filtered.value.length === 0)
 
 function clearFilters(): void {
   search.value = ''
@@ -220,12 +226,14 @@ onMounted(async () => {
             aria-label="搜索凭据"
           />
         </div>
-        <button
-          v-if="hasFilters"
-          type="button"
-          class="btn btn-ghost btn-sm bar-reset"
-          @click="clearFilters"
-        >
+        <AppSelect
+          v-model="typeFilterModel"
+          class="cred-type-filter"
+          variant="compact"
+          :options="typeFilterOptions"
+          aria-label="按类型筛选"
+        />
+        <button v-if="hasFilters" type="button" class="btn btn-ghost btn-sm bar-reset" @click="clearFilters">
           <FilterX :size="13" aria-hidden="true" /> 清除筛选
         </button>
         <div class="toolbar-group credentials-bar-right">
@@ -261,128 +269,112 @@ onMounted(async () => {
         {{ loading ? '正在加载凭据…' : refreshing ? '正在刷新凭据…' : '' }}
       </div>
 
-      <ErrorNote v-if="loadError" :message="loadError" detail="无法获取凭据列表。" retryable @retry="load()" />
+      <div class="cred-body" :aria-busy="loading || refreshing ? 'true' : undefined">
+        <ErrorNote v-if="loadError" :message="loadError" detail="无法获取凭据列表。" retryable @retry="load()" />
+        <Transition v-else name="switch" mode="out-in">
+          <div v-if="loading" key="loading" class="cred-list cred-skeleton" aria-hidden="true">
+            <article v-for="n in 6" :key="`sk-${n}`" class="card cred-card sk-card">
+              <header class="cred-head">
+                <div class="skeleton sk-cred-icon" />
+                <div class="cred-title sk-title">
+                  <div class="skeleton-line sk-name" />
+                  <div class="skeleton-line sk-hint" />
+                </div>
+                <div class="skeleton-line sk-pill" />
+              </header>
+              <div class="cred-meta">
+                <div class="cred-meta-row">
+                  <div class="skeleton-line sk-label" />
+                  <div class="skeleton-line sk-value sk-id" />
+                </div>
+                <div class="cred-meta-row">
+                  <div class="skeleton-line sk-label" />
+                  <div class="skeleton-line sk-value sk-time" />
+                </div>
+              </div>
+              <footer class="cred-actions">
+                <div class="skeleton sk-btn" />
+                <div class="skeleton sk-btn sk-btn-sm" />
+              </footer>
+            </article>
+          </div>
 
-      <div
-        v-else
-        class="card table-panel"
-        :class="{ 'is-empty': listEmpty }"
-        :aria-busy="loading || refreshing"
-      >
-        <div class="table-wrap">
-          <table class="data-table credentials-table">
-            <thead>
-              <tr>
-                <th class="c-name">名称</th>
-                <th class="c-type">
-                  <ColumnFilter
-                    v-model="typeFilter"
-                    :options="typeFilterOptions"
-                    label="类型"
-                    ariaLabel="按类型筛选"
-                    allLabel="全部类型"
-                  />
-                </th>
-                <th class="c-id">ID</th>
-                <th class="c-time">创建时间</th>
-                <th class="c-actions cell-actions">操作</th>
-              </tr>
-            </thead>
-            <Transition name="switch" mode="out-in">
-              <tbody v-if="loading" key="loading" aria-hidden="true">
-                <tr v-for="n in 6" :key="`sk-${n}`" class="skeleton-row">
-                  <td>
-                    <div class="skeleton-line sk-line w-60" />
-                    <div class="skeleton-line sk-line sk-sub w-35" />
-                  </td>
-                  <td><div class="skeleton-line sk-line sk-pill" /></td>
-                  <td><div class="skeleton-line sk-line w-80" /></td>
-                  <td>
-                    <div class="skeleton-line sk-line w-70" />
-                    <div class="skeleton-line sk-line sk-sub w-55" />
-                  </td>
-                  <td class="cell-actions"><div class="skeleton-line sk-line w-70 sk-right" /></td>
-                </tr>
-              </tbody>
-              <tbody v-else-if="filtered.length" key="rows">
-                <tr v-for="credential in filtered" :key="credential.id">
-                  <td>
-                    <div class="cred-name-cell">
-                      <span class="cred-icon" :class="credential.type">
-                        <LockKeyhole v-if="credential.type === 'password'" :size="14" aria-hidden="true" />
-                        <FileKey2 v-else :size="14" aria-hidden="true" />
-                      </span>
-                      <div class="cred-name-text">
-                        <span class="cred-name">{{ credential.name }}</span>
-                        <span class="cred-secret-hint">
-                          <EyeOff :size="9" aria-hidden="true" /> 秘密已隐藏
-                        </span>
-                      </div>
-                    </div>
-                  </td>
-                  <td>
-                    <span class="pill" :class="credential.type === 'private_key' ? 'solid' : 'muted'">
-                      {{ credential.type === 'password' ? '密码' : '私钥' }}
-                    </span>
-                  </td>
-                  <td>
-                    <span class="id-cell-wrap">
-                      <span class="id-cell mono">{{ shortId(credential.id, 12) }}</span>
-                      <CopyButton :text="credential.id" compact />
-                    </span>
-                  </td>
-                  <td class="time-cell">
-                    <span class="rel-time">{{ relativeTime(credential.created_at) }}</span>
-                    <span class="tiny dim mono nowrap">{{ formatDateTime(credential.created_at) }}</span>
-                  </td>
-                  <td class="cell-actions">
-                    <button type="button" class="btn btn-ghost btn-sm" @click="openEdit(credential)">
-                      <Pencil :size="11" aria-hidden="true" /> 编辑
-                    </button>
-                    <button
-                      type="button"
-                      class="btn btn-danger btn-sm"
-                      :disabled="deleting === credential.id"
-                      @click="remove(credential)"
-                    >
-                      <Loader2 v-if="deleting === credential.id" :size="11" class="spin" aria-hidden="true" />
-                      <Trash2 v-else :size="11" aria-hidden="true" /> 删除
-                    </button>
-                  </td>
-                </tr>
-              </tbody>
-              <tbody v-else key="empty"></tbody>
-            </Transition>
-          </table>
-        </div>
+          <div v-else-if="filtered.length" key="rows" class="cred-list">
+            <article v-for="credential in filtered" :key="credential.id" class="card cred-card">
+              <header class="cred-head">
+                <span class="cred-icon">
+                  <LockKeyhole v-if="credential.type === 'password'" :size="17" :stroke-width="1.7" aria-hidden="true" />
+                  <FileKey2 v-else :size="17" :stroke-width="1.7" aria-hidden="true" />
+                </span>
+                <div class="cred-title">
+                  <h2>{{ credential.name }}</h2>
+                  <span class="cred-secret-hint">
+                    <EyeOff :size="10" aria-hidden="true" /> 秘密已隐藏
+                  </span>
+                </div>
+                <span class="pill cred-type-pill" :class="credential.type === 'private_key' ? 'solid' : 'muted'">
+                  {{ credential.type === 'password' ? '密码' : '私钥' }}
+                </span>
+              </header>
 
-        <div v-if="listEmpty" class="table-empty">
-          <EmptyState
-            v-if="credentials.length === 0"
-            compact
-            title="还没有凭据"
-            description="创建密码或私钥凭据后，即可在主机页面添加连接身份并通过测试连接验证。"
-          >
-            <template #icon><KeyRound :size="22" /></template>
-            <template #action>
-              <button type="button" class="btn btn-sm" @click="openCreate">
-                <Plus :size="14" aria-hidden="true" /> 创建第一个凭据
-              </button>
-              <RouterLink to="/hosts" class="btn btn-ghost btn-sm">返回主机</RouterLink>
-            </template>
-          </EmptyState>
-          <EmptyState
-            v-else
-            compact
-            title="没有匹配的凭据"
-            description="尝试更换类型或搜索关键词。"
-          >
-            <template #icon><Search :size="22" /></template>
-            <template #action>
-              <button type="button" class="btn btn-ghost btn-sm" @click="clearFilters">清除筛选</button>
-            </template>
-          </EmptyState>
-        </div>
+              <div class="cred-meta">
+                <div class="cred-meta-row">
+                  <span class="meta-label">ID</span>
+                  <span class="cred-id mono">{{ shortId(credential.id, 12) }}</span>
+                  <CopyButton :text="credential.id" compact />
+                </div>
+                <div class="cred-meta-row">
+                  <span class="meta-label">创建时间</span>
+                  <span class="cred-rel">{{ relativeTime(credential.created_at) }}</span>
+                  <span class="tiny dim mono cred-abs">{{ formatDateTime(credential.created_at) }}</span>
+                </div>
+              </div>
+
+              <footer class="cred-actions">
+                <button type="button" class="btn btn-ghost btn-sm" @click="openEdit(credential)">
+                  <Pencil :size="11" aria-hidden="true" /> 编辑
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-danger btn-sm"
+                  :disabled="deleting === credential.id"
+                  @click="remove(credential)"
+                >
+                  <Loader2 v-if="deleting === credential.id" :size="11" class="spin" aria-hidden="true" />
+                  <Trash2 v-else :size="11" aria-hidden="true" /> 删除
+                </button>
+              </footer>
+            </article>
+          </div>
+
+          <div v-else key="empty" class="cred-list cred-empty">
+            <EmptyState
+              v-if="credentials.length === 0"
+              compact
+              title="还没有凭据"
+              description="创建密码或私钥凭据后，即可在主机页面添加连接身份并通过测试连接验证。"
+            >
+              <template #icon><KeyRound :size="22" /></template>
+              <template #action>
+                <button type="button" class="btn btn-sm" @click="openCreate">
+                  <Plus :size="14" aria-hidden="true" /> 创建第一个凭据
+                </button>
+                <RouterLink to="/hosts" class="btn btn-ghost btn-sm">返回主机</RouterLink>
+              </template>
+            </EmptyState>
+            <EmptyState
+              v-else
+              compact
+              title="没有匹配的凭据"
+              description="尝试更换类型或搜索关键词。"
+            >
+              <template #icon><Search :size="22" /></template>
+              <template #action>
+                <button type="button" class="btn btn-ghost btn-sm" @click="clearFilters">清除筛选</button>
+              </template>
+            </EmptyState>
+          </div>
+        </Transition>
       </div>
 
       <CredentialDialog
@@ -399,22 +391,15 @@ onMounted(async () => {
 
 <style scoped>
 .credentials-view {
-  flex: 1;
-  min-height: 0;
-  height: 100%;
   min-width: 0;
-  display: flex;
   container-type: inline-size;
 }
 
 .credentials-page {
-  flex: 1;
-  width: 100%;
-  min-height: 0;
-  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
 }
 
 /* ---------- 工具条：实测宽度阶梯（L0 完整 → L4 换行） ---------- */
@@ -447,6 +432,10 @@ onMounted(async () => {
 .credentials-bar .bar-search-input {
   width: 100%;
   padding-left: 28px;
+}
+
+.cred-type-filter {
+  flex: none;
 }
 
 .bar-reset {
@@ -507,7 +496,7 @@ onMounted(async () => {
   display: none;
 }
 
-/* L4：允许换行，操作组独占一行靠右，搜索框自适应剩余宽度 */
+/* L4：允许换行，操作组独占一行靠右，搜索框自适应剩余宽度；类型筛选保持可见 */
 .credentials-bar[data-level="4"] {
   flex-wrap: wrap;
 }
@@ -528,186 +517,210 @@ onMounted(async () => {
   flex: none;
 }
 
-/* ---------- 表格面板 ---------- */
+/* ---------- 凭据卡片网格 ---------- */
 
-.table-panel {
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
+.cred-body {
   display: flex;
   flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.cred-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+
+@container (min-width: 760px) {
+  .cred-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 1200px) {
+  .cred-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.cred-empty > * {
+  grid-column: 1 / -1;
+}
+
+.cred-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
   overflow: hidden;
 }
 
-.table-panel.is-empty {
-  flex: none;
-}
-
-.table-panel .table-wrap {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-}
-
-.credentials-table {
-  width: 100%;
-  min-width: 820px;
-  table-layout: fixed;
-  border-collapse: separate;
-  border-spacing: 0;
-}
-
-.credentials-table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--surface-1);
-  border-bottom: 1px solid var(--line-1);
-}
-
-.credentials-table th.c-type {
-  width: 104px;
-}
-.credentials-table th.c-id {
-  width: 150px;
-}
-.credentials-table th.c-time {
-  width: 140px;
-}
-.credentials-table th.c-actions {
-  width: 140px;
-  text-align: right;
-}
-
-.credentials-table tbody td {
-  height: 38px;
-  padding: 4px 10px;
-  vertical-align: middle;
-}
-
-.table-empty {
-  padding: 10px;
-}
-
-/* ---------- 单元格 ---------- */
-
-.cred-name-cell {
+.cred-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 8px 12px;
+  padding: 12px 14px 10px;
+  flex-wrap: wrap;
   min-width: 0;
 }
 
 .cred-icon {
-  width: 28px;
-  height: 28px;
+  width: 34px;
+  height: 34px;
   flex: none;
   display: grid;
   place-items: center;
-  border-radius: var(--radius-8);
-  border: 1px solid var(--line-1);
-  background: var(--surface-2);
-  color: var(--text-2);
+  border-radius: var(--radius-12);
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
 }
 
-.cred-name-text {
+.cred-title {
+  flex: 1 1 140px;
   min-width: 0;
 }
 
-.cred-name {
-  display: block;
-  font-size: 12.5px;
-  font-weight: 600;
-  line-height: 1.3;
+.cred-title h2 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
   color: var(--text-1);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .cred-secret-hint {
   display: flex;
   align-items: center;
   gap: 4px;
-  margin-top: 1px;
-  font-size: 10px;
-  line-height: 1.2;
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.3;
   color: var(--text-3);
 }
 
-.id-cell-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
+.cred-type-pill {
+  flex: none;
+}
+
+.cred-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 14px 12px 60px;
   min-width: 0;
 }
 
-.id-cell {
-  font-size: 11px;
+.cred-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
   color: var(--text-2);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.time-cell span {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.time-cell .rel-time {
+.meta-label {
+  flex: none;
   font-size: 11px;
-  line-height: 1.3;
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+.cred-id {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 11.5px;
   color: var(--text-2);
-  white-space: nowrap;
 }
 
-.time-cell .tiny {
-  margin-top: 1px;
-  line-height: 1.3;
+.cred-rel {
+  font-size: 11.5px;
+  color: var(--text-2);
 }
 
-.credentials-table .cell-actions .btn + .btn {
-  margin-left: 2px;
+.cred-abs {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cred-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: auto;
+  padding: 8px 14px;
+  border-top: 1px solid var(--line-1);
 }
 
 /* ---------- 骨架屏 ---------- */
 
-.sk-line {
-  height: 12px;
-  max-width: 100%;
+.sk-card {
+  min-height: 148px;
 }
 
-.sk-sub {
-  height: 8px;
-  margin-top: 5px;
+.sk-cred-icon {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: var(--radius-12);
+}
+
+.sk-title {
+  min-height: 36px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+}
+
+.sk-name {
+  width: 128px;
+  height: 14px;
+}
+
+.sk-hint {
+  width: 82px;
+  height: 10px;
 }
 
 .sk-pill {
   width: 46px;
-  height: 20px;
+  height: 22px;
   border-radius: var(--radius-pill);
 }
 
-.sk-right {
-  margin-left: auto;
+.sk-label {
+  width: 34px;
+  height: 10px;
 }
 
-.w-35 {
-  width: 35%;
+.sk-value {
+  height: 11px;
 }
-.w-55 {
-  width: 55%;
+
+.sk-id {
+  width: 118px;
 }
-.w-60 {
-  width: 60%;
+
+.sk-time {
+  width: 168px;
 }
-.w-70 {
-  width: 70%;
+
+.sk-btn {
+  width: 62px;
+  height: 26px;
+  border-radius: var(--radius-pill);
 }
-.w-80 {
-  width: 80%;
+
+.sk-btn-sm {
+  width: 54px;
 }
 
 /* ---------- 骨架 → 内容 / 筛选结果切换 ---------- */
@@ -731,15 +744,11 @@ onMounted(async () => {
   opacity: 0;
 }
 
-/* ---------- 窄容器：自然高度 + 限高表格 ---------- */
+/* ---------- 容器查询 ---------- */
 
 @container (max-width: 760px) {
-  .credentials-page {
-    flex: none;
-  }
-  .table-panel {
-    flex: none;
-    max-height: 55vh;
+  .cred-meta {
+    padding-left: 14px;
   }
 }
 </style>
